@@ -93,4 +93,4 @@
 | 2 | 评估并拆分其余上游内核 PR（PM8550 Torch、Pogo 动态输入）提交至 `Osilvfe/linux` | 待分析 | 核对主线其他机型兼容性与最新 `oneplus_pogo.c` 变更后再提 |
 | 3 | 回复本仓 Issue #1 给 `Osilvfe` | **已回复** | [Issue #1 评论](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/issues/1#issuecomment-7988578823)（已附 PR #11、后续计划与手写笔结论，暂保持 Open 待上游回应） |
 | 4 | 更新实机 Android 侧 `deploy/CaihongSwitcher.apk` | 待执行 | 下次切回 Android 时覆盖安装（含 PR #8–#12 `qbootctl`） |
-| 5 | 为 `deploy/02_flash_ubuntu_dualboot.bat` 增加 `.sparse.img.zst` 自动解压并发布新 Release | 待执行 | 同步重跑一次复用新 `7.4.0-g02579af60141` 内核的 `build-rootfs.yml` |
+| 5 | 为 `deploy/02_flash_ubuntu_dualboot.bat` 增加压缩镜像自动解压并发布首个正式 Release | **已发布** | [v2026.12-caihong-v7.4](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases/tag/v2026.12-caihong-v7.4)（内置 `.tar.zst` 自动解压，复用实机验证版 `7.4.0-g02579af60141` 内核，含完整 RootFS/APK/SHA-256） |

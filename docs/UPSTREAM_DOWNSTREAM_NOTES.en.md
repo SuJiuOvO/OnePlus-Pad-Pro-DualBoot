@@ -74,4 +74,4 @@ For `Osilvfe/caihong-linux-rootfs`, `ABC9118` (Ubuntu 26.04 GNOME), `buiduytan96
 | 2 | Review & split remaining kernel PRs (PM8550 Torch, Pogo dynamic input) | Pending review | Audit cross-device `ires` & latest `oneplus_pogo.c` first |
 | 3 | Reply to `Osilvfe` on Issue #1 | **Replied** | [Issue #1 comment](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/issues/1#issuecomment-7988578823) (referenced PR #11, next kernel PRs & stylus findings; kept Open) |
 | 4 | Update `deploy/CaihongSwitcher.apk` on real device Android slot | Pending | Install next time device switches to Slot A (adds PR #8–#12 `qbootctl`) |
-| 5 | Add `.sparse.img.zst` auto-decompression to `deploy/02_flash_ubuntu_dualboot.bat` & publish Release | Pending | Rebuild RootFS reusing `7.4.0-g02579af60141` kernel artifact |
+| 5 | Add compressed RootFS auto-extraction to `deploy/02_flash_ubuntu_dualboot.bat` & publish first Release | **Published** | [v2026.12-caihong-v7.4](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases/tag/v2026.12-caihong-v7.4) (built-in Windows `tar` `.tar.zst` extraction, verified `7.4.0-g02579af60141` kernel, RootFS/APK/SHA-256) |
