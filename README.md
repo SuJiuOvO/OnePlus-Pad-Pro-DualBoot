@@ -2,7 +2,7 @@
 
 > 一加平板 Pro（型号 `OPD2404` / 代号 `caihong`，高通 SM8650 骁龙 8 Gen 3）的 **ColorOS Android (Slot A) + 主线 Linux 7.4 (`caihong-v7.4`) Ubuntu 24.04 LTS ARM64 KDE Plasma Wayland (Slot B)** 裸机双系统完整工程套件。
 
-这个仓库解决的问题是：**在不破坏原版 ColorOS、不使用虚拟机的前提下，让一加平板 Pro 实现原汁原味的原厂安卓与完整桌面级 Ubuntu 24.04 双系统独立共存**，并针对真实平板硬件与日常使用中的顽固 Bug（手电筒故障/卡死、10-bit/UBWC 与 Xwayland 导致的文字花屏和软件闪屏、磁吸键盘虚拟设备干扰平板模式与拼音输入法切换不稳定）做了系统级内核与用户态适配。
+这个仓库解决的问题是：**在不破坏原版 ColorOS、不使用虚拟机的前提下，让一加平板 Pro 实现原汁原味的原厂安卓与完整桌面级 Ubuntu 24.04 双系统独立共存**，并针对真实平板硬件与日常使用中的顽固 Bug（手电筒 `0x49` 故障、SM8650/NT36532E DSC 1.2 参数失配导致的高对比文字花屏与滚动闪烁、切频 `vblank timeout`、以及磁吸键盘与手写笔伪 HID 键盘干扰虚拟键盘和输入法切换）做了系统级内核与用户态适配。
 
 ---
 
@@ -54,10 +54,12 @@ flowchart LR
 
 ```text
 ├── .github/workflows/                 # GitHub Actions 自动化验证与 ARM64 云端构建（APK / Kernel / RootFS）
+├── CHANGELOG.md                       # 变更日志与近期工程实机验证记录
 ├── NOTICE                             # 第三方开源组件与社区补丁署名清单
 ├── README.md                          # 本文档：项目概览、使用教程与排错指南
 ├── docs/
-│   └── BUILD_FROM_SOURCE.md           # 开发者文档：主机环境、内核编译与 RootFS 从零复现完整步骤
+│   ├── BUILD_FROM_SOURCE.md           # 开发者文档：主机环境、内核编译与 RootFS 从零复现完整步骤
+│   └── UPSTREAM_DOWNSTREAM_NOTES.md   # 上游回馈候选（PR 评估池）与下游社区排坑/复用备忘
 ├── android_switcher/                  # Android 端切系统 App 源码 (Kotlin Compose + JNI qbootctl)
 │   ├── README.md                      # 切换器原理与编译说明
 │   ├── build_qbootctl.ps1             # 使用 Android NDK 编译 libqbootctl.so
@@ -85,8 +87,8 @@ flowchart LR
     ├── patch_hardware_mac_btmgmt.py   # 修复 BlueZ 5.72 btmgmt 在 systemd 下阻塞的问题
     ├── caihong_flashlight_gui/        # Qt6 手电筒图形界面源码 (main.cpp)
     ├── rootfs_overlay/                # 覆盖写入 RootFS 的定制工具（flashlight / im-auto / slot guard）
-    ├── tests/                         # Python 单元测试（如 test_caihong_im_auto.py）
-    └── patches/                       # 内核与用户态补丁集合（DRM/DPU/高刷/RTC/闪光灯/磁吸键盘/libcamera）
+    ├── tests/                         # Python 单元测试（test_caihong_im_auto.py / test_fix_sparse_zero_metadata.py）
+    └── patches/                       # 内核与用户态补丁集合（DRM/DPU/DSC 1.2/高刷/闪光灯/磁吸键盘/libcamera）
 ```
 
 > 说明：由于 GitHub 单文件限制（100 MB），数 GB 级的系统刷机镜像（`deploy/boot/caihong-boot-linux.img`、`deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img` 及 `caihong-linux-rootfs/` 克隆）已通过 `.gitignore` 排除，需按第四节说明先行构建或放置到位。
