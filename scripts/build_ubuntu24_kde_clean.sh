@@ -878,7 +878,8 @@ umount -lf "$ROOTFS/dev"
 umount -lf "$ROOTFS/sys"
 umount -lf "$ROOTFS/proc"
 
-rm -rf "$ROOTFS/run/"* "$ROOTFS/tmp/"* "$ROOTFS/var/crash/"* 2>/dev/null || true
+find "$ROOTFS/run" "$ROOTFS/tmp" -mindepth 1 -delete 2>/dev/null || true
+rm -rf "$ROOTFS/var/crash/"* 2>/dev/null || true
 : > "$ROOTFS/etc/machine-id"
 
 echo "[9/10] Packing ext4 Raw Image and Metadata-Hardened Sparse Image..."

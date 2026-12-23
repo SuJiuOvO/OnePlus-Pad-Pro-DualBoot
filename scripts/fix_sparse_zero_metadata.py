@@ -121,8 +121,10 @@ def main() -> int:
         tmp_sparse.open("wb") as f_out,
     ):
         hdr = f_in.read(28)
+        if len(hdr) != 28:
+            raise RuntimeError(f"Truncated sparse header in {sparse_img}")
         magic, maj, minv, fhdr_sz, chdr_sz, blk_sz, total_blks, total_chunks, img_csum = struct.unpack(
-            "<IHHHHIIII", hd
+            "<IHHHHIIII", hdr
         )
         if magic != SPARSE_MAGIC or fhdr_sz != 28 or chdr_sz != 12:
             raise RuntimeError(f"Unsupported sparse header in {sparse_img}")

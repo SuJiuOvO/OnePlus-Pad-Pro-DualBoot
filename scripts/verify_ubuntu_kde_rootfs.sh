@@ -248,7 +248,7 @@ if grep -q "powerButtonAction=64" "$MNT/home/ubuntu/.config/powermanagementprofi
     && grep -q "SystemConnectionsByDefault=true" "$MNT/etc/xdg/plasma-nm" \
     && grep -q "ieee80211_regdom=US" "$MNT/etc/modprobe.d/caihong-wifi.conf" \
     && [ -x "$MNT/etc/NetworkManager/dispatcher.d/10-caihong-wifi-regdom" ] \
-    && [ -s "$MNT/usr/lib/firmware/regulatory.db" ] \
+    && chroot "$MNT" test -s /usr/lib/firmware/regulatory.db \
     && grep -q '"autorotate-tablet-only": false' "$MNT/home/ubuntu/.local/share/kscreen/control/configs/b5350822fc24a835e633b5bf90f2b56d" \
     && [ -L "$MNT/etc/systemd/system/multi-user.target.wants/caihong-wifi-regdom.service" ]; then
     pass "Power button, KWallet bypass, system Wi-Fi, KScreen autorotate, and 5GHz regdom persisted"
