@@ -16,6 +16,7 @@
   * 新增 [scripts/patches/0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch](scripts/patches/0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch) 并接入 `scripts/build_kernel_snapd.sh`。
   * GitHub Actions `Build Mainline Kernel (caihong-v7.4)` Run `#2`（`51295631804`）2m 18s 编出 `7.4.0-g02579af60141`，无损刷入实机 `boot_b`（SHA-256 逐字节回读一致）。
   * 实机 `dce_0_0_enc` / `dce_0_1_enc` 寄存器逐位核验与 OnePlusOSS Android 完全一致；通过 1px 棋盘格、1px RGB 竖纹、高频彩噪、20px slice 逐像素步进、高亮长页高速滚动及多刷新率切换压测，**零花屏、零白块、`underrun: 0`、`vblank timeout: 0`**。
+  * 已将上述修复按内核规范拆分为 3 个原子提交并通过 `scripts/checkpatch.pl --strict`（0 error / 0 warning / 0 check），向上游提交 **[Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)**（目标分支 `caihong-v7.4`）。
 
 ### 2. 修复连官方手写笔时虚拟键盘消失的 Bug & 定性手写笔刷新率（`2fff69a`, `f51080b`）
 * **虚拟键盘消失根因**：官方蓝牙手写笔连接后会虚拟出一个带完整 QWERTY 键码掩码的快捷键设备 `OnePlus Pencil Pro Keyboard`（`0005:22D9:386A`），触发 `caihong-im-auto` 误判为接入实体物理键盘并关闭 Maliit 虚拟键盘。

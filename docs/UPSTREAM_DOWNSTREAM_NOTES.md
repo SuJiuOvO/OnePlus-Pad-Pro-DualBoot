@@ -2,7 +2,7 @@
 
 本文档汇总我们在 OnePlus Pad Pro（`OPD2404` / SM8650 / `caihong`）双系统开发与实机排障过程中产出的**可回馈上游内核/平台仓**与**可共享给下游社区衍生仓**的技术发现、补丁候选及排坑反证结论。
 
-> **当前状态**：仅做系统化整理与留档，**暂不直接提交上游 PR**；后续逐项完成影响面与上游规范审查后，再决定拆分提交顺序与回复上游 Issue #1。
+> **当前状态**：P0/P1 的显示 DSC 1.2 与切频延时修复已通过全内核树面板审计与 `checkpatch.pl --strict` 校验，并作为 **[Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)** 提交至 `caihong-v7.4`；其余候选补丁与下游同步事项仍按评估池留档，待后续逐项推进。
 
 ---
 
@@ -24,15 +24,14 @@
   | NT36532E `0x91` / `0x92` | 主线未写入 | 写入 OEM 16B (`0x91`) + 2B (`0x92`) | Novatek 内部 DSC 参数寄存器 |
 
 * **实机验证结果**：在 `7.4.0-g02579af60141` 上逐位验证 `dce_0_0_enc` / `dce_0_1_enc` 全部对齐，1px 棋盘格 / RGB 竖纹 / 高频彩噪 / 20px 步进 / 密集高亮高速滚动压测完全消除局部花屏与闪烁（`underrun: 0`）。
-* **后续提上游 PR 前需评估的设计点**：
-  * 拆分为两个独立 commit：`drm/msm/dsi: support DSC 1.2 RC parameters for DSC 1.2 panels` 与 `drm/panel: novatek-nt36532: program OEM 0x91/0x92 DSC registers`；
-  * 检查上游 `linux-msm` 社区对 `dsi_host.c` 中 `/* DPU supports only pre-SCR panels */` 历史约束的讨论，确认是否需结合 DPU 硬件 DSC 版本（`DPU_DSC_HW_REV_1_2`）或面板侧声明，确保不回归老款 SM8150/SM8250 DSC 1.1 面板。
+* **上游 PR 状态**：已拆分为 3 个通过 `scripts/checkpatch.pl --strict`（0 error / 0 warning / 0 check）的原子提交，提交至 **[Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)**（分支 `SuJiuOvO/linux:caihong-dsc12-fixes` → `Osilvfe/linux:caihong-v7.4`）；已同步完成全内核树 5 个 `.dsc_version_minor = 2` 面板兼容审计（`panel-novatek-nt36536.c` 同样受益，`panel-ilitek-ili9882t.c` / `panel-visionox-*` 与所有 DSC 1.1 面板零回归）。
+* **后续若再往 Linux 官方主线 `dri-devel` / `linux-arm-msm` 推进时需评估**：确认是否需结合 DPU 硬件 DSC 1.2 版本位（`DPU_DSC_HW_REV_1_2`）门控，确保老款仅支持 DSC 1.1 硬件的平台不受影响。
 
 ### 2. [P1] `panel-novatek-nt36532.c` 切刷新率误写 `msleep(64)` 导致 `vblank timeout`
 * **对应位置**：[scripts/patches/0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch](../scripts/patches/0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch)（`nt36532_mode_switch()`）
 * **证据**：OnePlusOSS OEM DTSI 中切换刷新率指令为 `39 00 00 40 00 00 02 B2 xx` + `39 00 00 00 00 00 02 B3 yy`。对照高通下游 `dsi_panel.c:2755-2763`，`data[3]`（`0x40`）是 `MIPI_DSI_MSG_BATCH_COMMAND`（将 `0xB2` 和 `0xB3` 打包发送），`data[4]`（`0x00`）才是 `post_wait_ms`（**0 ms**）。主线驱动误将 `0x40`（十进制 64）写成 `mipi_dsi_msleep(&dsi_ctx, 64)`，在 atomic commit 期间阻塞 64ms 直接导致 `dpu_encoder_phys_vid_wait_for_commit_done: [dpu error]vblank timeout: 400000`。
 * **实机验证**：移除 `msleep(64)` 后多档刷新率切换干脆，`dmesg` 中 `vblank timeout` 彻底归零。
-* **后续评估**：非常适合作为独立单行修复 PR 提交给 `Osilvfe/linux`（乃至 Linux `drm-misc` 上游）。
+* **上游 PR 状态**：已作为独立单行 commit (`drm/panel: novatek-nt36532: drop erroneous 64 ms delay in mode switch`) 一并提交至 **[Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)**。
 
 ### 3. [P1] PM8550 4CH Torch 步进电流修正（消除 `0x49` 过流/故障）
 * **对应补丁**：[scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch](../scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch)
@@ -88,7 +87,8 @@
 
 | 优先级 | 事项 | 当前状态 | 备注 |
 | :--- | :--- | :--- | :--- |
-| 1 | 评估并拆分上游内核 PR（DSC 1.2、`msleep(64)`、PM8550 Torch、Pogo 动态输入）提交至 `Osilvfe/linux` | 待分析 | 需重点审查 `dsi_host.c` 对其他 DSC 1.1 面板的兼容性 |
-| 2 | 回复本仓 Issue #1 给 `Osilvfe` | 待分析 | 可与上游 PR 联动发送 |
-| 3 | 更新实机 Android 侧 `deploy/CaihongSwitcher.apk` | 待执行 | 下次切回 Android 时覆盖安装（含 PR #8–#12 `qbootctl`） |
-| 4 | 为 `deploy/02_flash_ubuntu_dualboot.bat` 增加 `.sparse.img.zst` 自动解压并发布新 Release | 待执行 | 同步重跑一次复用新 `7.4.0-g02579af60141` 内核的 `build-rootfs.yml` |
+| 1 | 提交 SM8650/NT36532 DSC 1.2 与切频去延时修复至 `Osilvfe/linux` | **已提交** | [Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)（3 个原子提交，已过 `checkpatch.pl --strict`，待上游 Review） |
+| 2 | 评估并拆分其余上游内核 PR（PM8550 Torch、Pogo 动态输入）提交至 `Osilvfe/linux` | 待分析 | 核对主线其他机型兼容性与最新 `oneplus_pogo.c` 变更后再提 |
+| 3 | 回复本仓 Issue #1 给 `Osilvfe` | 待分析 | 可附 PR #11 链接与本次全量实机进展 |
+| 4 | 更新实机 Android 侧 `deploy/CaihongSwitcher.apk` | 待执行 | 下次切回 Android 时覆盖安装（含 PR #8–#12 `qbootctl`） |
+| 5 | 为 `deploy/02_flash_ubuntu_dualboot.bat` 增加 `.sparse.img.zst` 自动解压并发布新 Release | 待执行 | 同步重跑一次复用新 `7.4.0-g02579af60141` 内核的 `build-rootfs.yml` |
