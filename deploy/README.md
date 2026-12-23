@@ -1,5 +1,7 @@
 # OnePlus Pad Pro (caihong) 双系统部署目录说明
 
+> 🌐 **简体中文** | [English](README.en.md)
+
 本目录用于存放在一加平板 Pro（骁龙 8 Gen 3 / `OPD2404` / 代号 `caihong`）上实现 **原版 Android (ColorOS, Slot A) + Ubuntu 24.04 LTS ARM64 KDE Plasma Wayland (Slot B)** 双系统刷写所需的脚本、文档与轻量化工具。
 
 ---

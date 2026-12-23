@@ -1,5 +1,7 @@
 # OnePlus Pad Pro (caihong) 双系统无损分区操作指南
 
+> 🌐 **简体中文** | [English](00_repartition_guide.en.md)
+
 本文档指导如何在已解锁 BL + Root 的一加平板 Pro 上对内置 UFS 闪存划分出 `linux` 分区，实现 **原版 Android (ColorOS) + Ubuntu 24.04 ARM64** 双系统独立共存。
 
 ---

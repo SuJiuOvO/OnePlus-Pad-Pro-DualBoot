@@ -1,5 +1,7 @@
 # 变更日志与工程记录（Changelog）
 
+> 🌐 **简体中文** | [English](CHANGELOG.en.md)
+
 本文档按时间倒序整理 `SuJiuOvO/OnePlus-Pad-Pro-DualBoot` 近期完成的架构升级、硬件 Bug 根因排查、CI 建设与实机验证动作。关于可供上游（`Osilvfe/linux`、`Osilvfe/caihong-linux-rootfs`、主线 `drm/msm`）及下游社区复用的发现与补丁候选，另见 [docs/UPSTREAM_DOWNSTREAM_NOTES.md](docs/UPSTREAM_DOWNSTREAM_NOTES.md)。
 
 ---

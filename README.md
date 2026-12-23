@@ -1,6 +1,10 @@
 # OnePlus Pad Pro (caihong) Dual Boot
 
+> 🌐 **简体中文** | [English](README.en.md)
+>
 > 一加平板 Pro（型号 `OPD2404` / 代号 `caihong`，高通 SM8650 骁龙 8 Gen 3）的 **ColorOS Android (Slot A) + 主线 Linux 7.4 (`caihong-v7.4`) Ubuntu 24.04 LTS ARM64 KDE Plasma Wayland (Slot B)** 裸机双系统完整工程套件。
+>
+> *Bare-metal dual-boot engineering suite for OnePlus Pad Pro (`OPD2404` / SM8650): Stock ColorOS Android (Slot A) + Mainline Linux 7.4 Ubuntu 24.04 LTS KDE Plasma Wayland (Slot B). See [README.en.md](README.en.md) for English documentation.*
 
 这个仓库解决的问题是：**在不破坏原版 ColorOS、不使用虚拟机的前提下，让一加平板 Pro 实现原汁原味的原厂安卓与完整桌面级 Ubuntu 24.04 双系统独立共存**，并针对真实平板硬件与日常使用中的顽固 Bug（手电筒 `0x49` 故障、SM8650/NT36532E DSC 1.2 参数失配导致的高对比文字花屏与滚动闪烁、切频 `vblank timeout`、以及磁吸键盘与手写笔伪 HID 键盘干扰虚拟键盘和输入法切换）做了系统级内核与用户态适配。
 
@@ -54,19 +58,19 @@ flowchart LR
 
 ```text
 ├── .github/workflows/                 # GitHub Actions 自动化验证与 ARM64 云端构建（APK / Kernel / RootFS）
-├── CHANGELOG.md                       # 变更日志与近期工程实机验证记录
+├── CHANGELOG.md / CHANGELOG.en.md     # 变更日志与近期工程实机验证记录（中/英双语）
 ├── NOTICE                             # 第三方开源组件与社区补丁署名清单
-├── README.md                          # 本文档：项目概览、使用教程与排错指南
+├── README.md / README.en.md           # 项目概览、使用教程与排错指南（中/英双语）
 ├── docs/
-│   ├── BUILD_FROM_SOURCE.md           # 开发者文档：主机环境、内核编译与 RootFS 从零复现完整步骤
-│   └── UPSTREAM_DOWNSTREAM_NOTES.md   # 上游回馈候选（PR 评估池）与下游社区排坑/复用备忘
+│   ├── BUILD_FROM_SOURCE.md (.en.md)  # 开发者文档：主机环境、内核编译与 RootFS 从零复现完整步骤
+│   └── UPSTREAM_DOWNSTREAM_NOTES.md (.en.md) # 上游回馈候选（PR 评估池）与下游社区排坑/复用备忘
 ├── android_switcher/                  # Android 端切系统 App 源码 (Kotlin Compose + JNI qbootctl)
-│   ├── README.md                      # 切换器原理与编译说明
+│   ├── README.md / README.en.md       # 切换器原理与编译说明（中/英双语）
 │   ├── build_qbootctl.ps1             # 使用 Android NDK 编译 libqbootctl.so
 │   └── app/src/main/cpp/              # 集成 PR #8-#12 SM8550/SM8650 GPT 安全校验的 qbootctl C 源码
 ├── deploy/                            # 刷机脚本、分区指引与轻量化辅助工具
-│   ├── README.md                      # 部署目录清单、大镜像说明与默认账号信息
-│   ├── 00_repartition_guide.md        # 无损缩容 userdata 并划出 linux 分区教程
+│   ├── README.md / README.en.md       # 部署目录清单、大镜像说明与默认账号信息（中/英双语）
+│   ├── 00_repartition_guide.md (.en.md) # 无损缩容 userdata 并划出 linux 分区教程
 │   ├── 02_flash_ubuntu_dualboot.bat   # Windows Fastboot 一键刷入 Ubuntu 到 Slot B
 │   ├── switch_to_android.bat          # Fastboot 切回 Slot A (Android)
 │   ├── switch_to_ubuntu.bat           # Fastboot 切回 Slot B (Ubuntu)

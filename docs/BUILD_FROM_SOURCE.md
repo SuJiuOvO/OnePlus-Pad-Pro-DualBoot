@@ -1,5 +1,7 @@
 # 从零构建指南（Kernel / Ubuntu RootFS / Android App）
 
+> 🌐 **简体中文** | [English](BUILD_FROM_SOURCE.en.md)
+
 本文档面向希望**自行编译内核、重构 Ubuntu 24.04 KDE 镜像或修改系统脚本**的开发者，详细说明构建环境准备、各脚本之间的前后依赖关系与可配置环境变量。
 
 > 如仅需直接部署刷机，请优先阅读 [deploy/README.md](../deploy/README.md) 与 [deploy/00_repartition_guide.md](../deploy/00_repartition_guide.md)。

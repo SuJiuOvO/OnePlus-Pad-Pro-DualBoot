@@ -1,5 +1,7 @@
 # 上游回馈与下游复用整理清单（备忘与评估池）
 
+> 🌐 **简体中文** | [English](UPSTREAM_DOWNSTREAM_NOTES.en.md)
+
 本文档汇总我们在 OnePlus Pad Pro（`OPD2404` / SM8650 / `caihong`）双系统开发与实机排障过程中产出的**可回馈上游内核/平台仓**与**可共享给下游社区衍生仓**的技术发现、补丁候选及排坑反证结论。
 
 > **当前状态**：P0/P1 的显示 DSC 1.2 与切频延时修复已通过全内核树面板审计与 `checkpatch.pl --strict` 校验，并作为 **[Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)** 提交至 `caihong-v7.4`；其余候选补丁与下游同步事项仍按评估池留档，待后续逐项推进。

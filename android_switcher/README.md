@@ -1,5 +1,7 @@
 # CaihongSwitcher (Android 端双系统切换器)
 
+> 🌐 **简体中文** | [English](README.en.md)
+
 运行在 **已 Root 的 Android（Slot A / ColorOS）** 上的伴侣应用，用于查看当前 A/B 启动槽位、`linux` 分区容量及电池状态，并实现**一键切换到 Slot B 重启进入 Ubuntu**。
 
 ---
