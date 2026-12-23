@@ -21,12 +21,12 @@ This directory holds the flashing scripts, partitioning guide, and lightweight h
 | `tools/qbootctl` | Prebuilt ARM64 UFS A/B slot control CLI utility |
 | `packages/` | Prebuilt Ubuntu 24.04 packages (`libcamera` camera ISP, Qualcomm Iris `VA-API` driver, `caihong-flashlight-gui`) |
 
-### Large Images Prepared Locally (Excluded from Git due to File Size Limits)
+### Large Images (Download Directly from GitHub Releases — No Compilation Required)
 
-Before running [02_flash_ubuntu_dualboot.bat](02_flash_ubuntu_dualboot.bat), follow [../docs/BUILD_FROM_SOURCE.en.md](../docs/BUILD_FROM_SOURCE.en.md) to build (or place) these two images in the paths below:
+Before running [02_flash_ubuntu_dualboot.bat](02_flash_ubuntu_dualboot.bat), download these prebuilt images from **[GitHub Releases](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases)** (or build them via [../docs/BUILD_FROM_SOURCE.en.md](../docs/BUILD_FROM_SOURCE.en.md)) and place them in the paths below:
 
 * **`boot/caihong-boot-linux.img`**: Mainline Linux 7.4 (`caihong-v7.4`) kernel + native DTB Android boot image (built via `scripts/build_kernel_snapd.sh` or GitHub Actions `build-kernel.yml`; flashed to `boot_b`).
-* **`rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`**: Android Sparse Ubuntu 24.04 KDE RootFS image (built via `scripts/build_ubuntu24_kde_clean.sh` or GitHub Actions `build-rootfs.yml`; flashed to the `linux` partition. If downloaded as `.sparse.img.zst` or split `.zst.part-*` archives, concatenate any parts and decompress with `zstd -d` first).
+* **`rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img.tar.zst`** (or already extracted `.ext4.sparse.img`): Android Sparse Ubuntu 24.04 KDE RootFS image (built via `scripts/build_ubuntu24_kde_clean.sh` or GitHub Actions `build-rootfs.yml`; flashed to the `linux` partition. Place the `.tar.zst` directly into `deploy/rootfs/` and `02_flash_ubuntu_dualboot.bat` will extract it automatically using built-in Windows `tar`; raw `.zst` and split `.part-*` archives are also supported).
 
 ---
 

@@ -95,7 +95,7 @@ flowchart LR
     └── patches/                       # 内核与用户态补丁集合（DRM/DPU/DSC 1.2/高刷/闪光灯/磁吸键盘/libcamera）
 ```
 
-> 说明：由于 GitHub 单文件限制（100 MB），数 GB 级的系统刷机镜像（`deploy/boot/caihong-boot-linux.img`、`deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img` 及 `caihong-linux-rootfs/` 克隆）已通过 `.gitignore` 排除，需按第四节说明先行构建或放置到位。
+> 说明：由于 GitHub 单文件限制（100 MB），数 GB 级的系统刷机镜像未放入 Git 源码树中，请直接前往本仓库 **[GitHub Releases](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases)** 下载预构建好的完整刷机包（免编译，开箱即刷），或按 [docs/BUILD_FROM_SOURCE.md](docs/BUILD_FROM_SOURCE.md) 自行从零编译。
 
 ---
 
@@ -105,9 +105,9 @@ flowchart LR
 
 1. 在电脑端确保已安装 Android Platform Tools（`adb` / `fastboot`）与高通/一加 Fastboot 驱动。
 2. 备份设备原厂分区（至少保留 `boot_b`、`dtbo_b`、`vbmeta_a`、`vbmeta_b`），具体命令见 [deploy/README.md](deploy/README.md)。
-3. 准备好两个核心镜像文件并放到 `deploy/` 对应位置（如需自己编译生成，请先阅读 [docs/BUILD_FROM_SOURCE.md](docs/BUILD_FROM_SOURCE.md) 完成构建）：
+3. 前往 **[GitHub Releases](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases)** 下载预构建好的核心镜像放到 `deploy/` 对应目录（无需手动编译；如需自行编译请见 [docs/BUILD_FROM_SOURCE.md](docs/BUILD_FROM_SOURCE.md)）：
    - `deploy/boot/caihong-boot-linux.img`
-   - `deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`
+   - `deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img.tar.zst`（或已解压的 `.ext4.sparse.img`；Windows 刷机脚本会自动调用系统内置 `tar` 解压）
 
 ### 步骤 2：在 UFS 上划出 `linux` 分区
 

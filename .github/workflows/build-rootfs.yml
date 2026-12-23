@@ -28,9 +28,21 @@ on:
         description: 'Experimental: unmask sleep targets and include upstream s2idle units'
         type: boolean
         default: false
+      publish_release:
+        description: 'Publish built boot/rootfs/APK bundle directly to GitHub Releases'
+        type: boolean
+        default: false
+      release_tag:
+        description: 'GitHub Release tag when publish_release=true (blank = vYYYY.MM.DD-caihong-v7.4)'
+        type: string
+        default: ''
+      release_prerelease:
+        description: 'Mark published GitHub Release as prerelease'
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 concurrency:
@@ -130,22 +142,27 @@ jobs:
           sudo chown -R "$USER:$USER" "$OUT"
           rm -f "$WORK/ubuntu24_kde_raw.img"
 
-      - name: Compress and split RootFS for GitHub 2 GiB release limit
+      - name: Compress RootFS and assemble release bundle
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/rootfs_out"
           SPARSE="$OUT/caihong-ubuntu24-rootfs.ext4.sparse.img"
-          zstd -T0 -q --rm "$SPARSE"
-          ZST="${SPARSE}.zst"
+          ARC="${SPARSE}.tar.zst"
+          # Wrap sparse image in a single-file POSIX tar + multi-threaded zstd so
+          # Windows 11 built-in tar.exe, macOS tar, and Linux tar extract it natively.
+          tar --format=posix -I "zstd -T0" -cf "$ARC" -C "$OUT" "$(basename "$SPARSE")"
+          rm -f "$SPARSE"
           SPLIT_BYTES=$((1800 * 1024 * 1024))
-          SZ="$(stat -c %s "$ZST")"
+          SZ="$(stat -c %s "$ARC")"
           if [ "$SZ" -gt "$SPLIT_BYTES" ]; then
-            split -b "$SPLIT_BYTES" -d -a 2 "$ZST" "${ZST}.part-"
-            rm -f "$ZST"
+            split -b "$SPLIT_BYTES" -d -a 2 "$ARC" "${ARC}.part-"
+            rm -f "$ARC"
           fi
           cp -f "$RUNNER_TEMP/kernel_in/caihong-boot-linux.img" "$OUT/"
+          cp -f "$RUNNER_TEMP/kernel_in/caihong-kernel-modules.tar.zst" "$OUT/"
           cp -f "$RUNNER_TEMP/kernel_in/KERNEL_RELEASE" "$OUT/"
-          (cd "$OUT" && sha256sum caihong-* KERNEL_RELEASE > SHA256SUMS.rootfs)
+          cp -f "$GITHUB_WORKSPACE/deploy/CaihongSwitcher.apk" "$OUT/"
+          (cd "$OUT" && sha256sum caihong-* CaihongSwitcher.apk KERNEL_RELEASE > SHA256SUMS.txt)
           ls -lh "$OUT"
 
       - name: Upload Ubuntu 24.04 KDE RootFS & boot artifacts
@@ -156,3 +173,86 @@ jobs:
           retention-days: 14
           compression-level: 0
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_LINUX_REF: ${{ inputs.linux_ref }}
+          INPUT_PRERELEASE: ${{ inputs.release_prerelease }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/rootfs_out"
+          KVER="$(cat "$OUT/KERNEL_RELEASE")"
+          TAG="$INPUT_RELEASE_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="v$(date -u +%Y.%m.%d)-caihong-v7.4"
+          fi
+          TITLE="OnePlus Pad Pro (caihong) Ubuntu 24.04 KDE + Linux ${KVER} (${TAG})"
+          NOTES="$RUNNER_TEMP/release_notes.md"
+
+          cat > "$NOTES" <<'EOF'
+          ## OnePlus Pad Pro (`OPD2404` / SM8650 / `caihong`) Dual-Boot Release
+
+          > 🌐 **简体中文 & English** | Clean ARM64 CI build (`ADB_PUBKEY=""`, zero personal data)
+
+          - **Kernel (`boot_b`)**: `__KVER__` (`Osilvfe/linux:__LINUX_REF__` + SM8650/NT36532E DSC 1.2 RC & `0x91`/`0x92` fix, mode-switch `msleep(64)` fix, 144Hz continuous clock, ROCKNIX `msm_gem` lock fix, DPU RPM guard, PM8550 12.5mA torch fix, dynamic Pogo input)
+          - **RootFS (`linux`)**: Ubuntu 24.04 LTS ARM64 KDE Plasma 5.27 Wayland (`power-profiles-daemon` `qcom_cpufreq`, `caihong-ssc`, `caihong-im-auto` with Bluetooth stylus fake-HID filter & KWin 30s stall-breaker, `libcamera`, Iris VA-API, hardened `qbootctl` PR #8–#12, ext4 sparse metadata hardened)
+          - **Stylus Note / 手写笔说明**: Official stylus works at **120 Hz / 60 Hz / 30 Hz** (hardware TDDI `0xB2=0x91, 0xB3=0x40`, default 120 Hz).
+
+          ### Assets / 发布文件说明
+
+          | File | Usage / 用途 |
+          | :--- | :--- |
+          | `caihong-boot-linux.img` | 放入 `deploy/boot/`（刷入 `boot_b`）/ Place in `deploy/boot/` (flashed to `boot_b`) |
+          | `caihong-ubuntu24-rootfs.ext4.sparse.img.tar.zst` | 放入 `deploy/rootfs/`（`02_flash_ubuntu_dualboot.bat` 会自动调用 Windows 内置 `tar` 解压并刷入 `linux` 分区）/ Place in `deploy/rootfs/` (auto-extracted by `02_flash_ubuntu_dualboot.bat`) |
+          | `caihong-kernel-modules.tar.zst` | 仅原地升级内核时解压到 `/usr/lib/modules/` / Optional: for in-place kernel upgrades |
+          | `CaihongSwitcher.apk` | Android (Slot A, Root) 一键切回 Ubuntu 切换器 / Android slot switcher app (Root) |
+          | `SHA256SUMS.txt` | 全部文件 SHA-256 校验值 / Checksums for all release assets |
+
+          ### Quick Start / 快速上手
+
+          1. 按 [分区指南](https://github.com/__REPO__/blob/main/deploy/00_repartition_guide.md)（[English](https://github.com/__REPO__/blob/main/deploy/00_repartition_guide.en.md)）备份原厂分区并在 UFS 末尾划出 `linux` 分区。
+          2. 下载本 Release 的 `caihong-boot-linux.img` 到 `deploy/boot/`，下载 `caihong-ubuntu24-rootfs.ext4.sparse.img.tar.zst` 到 `deploy/rootfs/`。
+          3. 平板进入 Fastboot 模式后运行 `deploy/02_flash_ubuntu_dualboot.bat` 即可自动解压、刷机并重启进入 Ubuntu 24.04 KDE。
+          4. 切回 Android 后安装 `CaihongSwitcher.apk` 并授予 Root 权限，即可在系统内一键互切。
+          5. 默认账号 / Default credentials: `ubuntu` / `ubuntu` (passwordless `sudo`), `root` / `root`.
+
+          ### SHA-256 Checksums
+          ```text
+          __SHA256SUMS__
+          ```
+          EOF
+
+          python3 - "$NOTES" "$KVER" "$INPUT_LINUX_REF" "$REPO_SLUG" "$OUT/SHA256SUMS.txt" <<'PY'
+          import pathlib, sys
+          notes_path, kver, linux_ref, repo, sums_path = sys.argv[1:6]
+          text = pathlib.Path(notes_path).read_text(encoding="utf-8")
+          sums = pathlib.Path(sums_path).read_text(encoding="utf-8").strip()
+          text = (text
+                  .replace("__KVER__", kver)
+                  .replace("__LINUX_REF__", linux_ref)
+                  .replace("__REPO__", repo)
+                  .replace("__SHA256SUMS__", sums))
+          pathlib.Path(notes_path).write_text(text, encoding="utf-8")
+          PY
+
+          EXTRA_CREATE=()
+          EXTRA_EDIT=(--prerelease=false)
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            EXTRA_CREATE=(--prerelease)
+            EXTRA_EDIT=(--prerelease=true)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES" "${EXTRA_EDIT[@]}"
+            gh release upload "$TAG" "$OUT"/* --clobber
+          else
+            gh release create "$TAG" "$OUT"/* \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file "$NOTES" \
+              "${EXTRA_CREATE[@]}"
+          fi

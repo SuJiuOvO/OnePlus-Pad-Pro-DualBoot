@@ -21,12 +21,12 @@
 | `tools/qbootctl` | 预编译 ARM64 通用 UFS 槽位控制命令行工具 |
 | `packages/` | 预编译 Ubuntu 24.04 适配包（`libcamera` 相机 ISP、Qualcomm Iris `VA-API` 驱动、`caihong-flashlight-gui`） |
 
-### 需本地准备的大体积镜像（因超过 Git 单文件限制，未纳入 Git 跟踪）
+### 需下载或本地准备的大体积镜像（在 GitHub Releases 直接下载，无需手动编译）
 
-在执行 [02_flash_ubuntu_dualboot.bat](02_flash_ubuntu_dualboot.bat) 前，请先按 [../docs/BUILD_FROM_SOURCE.md](../docs/BUILD_FROM_SOURCE.md) 构建（或自行放入）以下文件到对应位置：
+在执行 [02_flash_ubuntu_dualboot.bat](02_flash_ubuntu_dualboot.bat) 前，请从 **[GitHub Releases](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases)** 下载（或按 [../docs/BUILD_FROM_SOURCE.md](../docs/BUILD_FROM_SOURCE.md) 自行构建）以下文件到对应位置：
 
 * **`boot/caihong-boot-linux.img`**：主线 Linux 7.4（`caihong-v7.4`）内核与原生设备树镜像（由 `scripts/build_kernel_snapd.sh` 或 GitHub Actions `build-kernel.yml` 生成，刷入 `boot_b`）。
-* **`rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`**：Android Sparse 格式 Ubuntu 24.04 KDE RootFS 镜像（由 `scripts/build_ubuntu24_kde_clean.sh` 或 GitHub Actions `build-rootfs.yml` 生成，刷入 `linux` 分区；若下载的是 `.sparse.img.zst` 或 `.zst.part-*` 压缩包，先合并（如有分卷）并用 `zstd -d` 解压后再刷写）。
+* **`rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img.tar.zst`**（或已解压的 `.ext4.sparse.img`）：Android Sparse 格式 Ubuntu 24.04 KDE RootFS 镜像（由 `scripts/build_ubuntu24_kde_clean.sh` 或 GitHub Actions `build-rootfs.yml` 生成，刷入 `linux` 分区；直接将 `.tar.zst` 放进 `deploy/rootfs/` 后，运行 `02_flash_ubuntu_dualboot.bat` 会自动调用 Windows 内置 `tar` 解压，也兼容 `.zst` 与分卷 `.part-*`）。
 
 ---
 

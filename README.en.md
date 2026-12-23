@@ -93,7 +93,7 @@ flowchart LR
     └── patches/                       # Kernel & userspace patches (DRM/DPU/DSC 1.2/144Hz/torch/Pogo/libcamera)
 ```
 
-> Note: Large flashable binaries (`deploy/boot/caihong-boot-linux.img`, `deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`, and local `caihong-linux-rootfs/` clones) exceed GitHub's 100 MB file limit and are `.gitignore`d. Build them via [docs/BUILD_FROM_SOURCE.en.md](docs/BUILD_FROM_SOURCE.en.md) or GitHub Actions artifacts.
+> Note: Large flashable images exceed GitHub's 100 MB Git file limit and are distributed directly via **[GitHub Releases](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases)** (ready to flash, no compilation required), or can be built from scratch via [docs/BUILD_FROM_SOURCE.en.md](docs/BUILD_FROM_SOURCE.en.md).
 
 ---
 
@@ -103,9 +103,9 @@ flowchart LR
 
 1. Install Android Platform Tools (`adb` / `fastboot`) and Qualcomm/OnePlus Fastboot drivers on your PC.
 2. Back up stock partitions (at least `boot_b`, `dtbo_b`, `vbmeta_a`, `vbmeta_b`); see [deploy/README.en.md](deploy/README.en.md).
-3. Build or place the two core images in `deploy/` (see [docs/BUILD_FROM_SOURCE.en.md](docs/BUILD_FROM_SOURCE.en.md)):
+3. Download the prebuilt release images from **[GitHub Releases](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/releases)** and place them under `deploy/` (no compilation required; see [docs/BUILD_FROM_SOURCE.en.md](docs/BUILD_FROM_SOURCE.en.md) if building yourself):
    - `deploy/boot/caihong-boot-linux.img`
-   - `deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`
+   - `deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img.tar.zst` (or an already extracted `.ext4.sparse.img`; `02_flash_ubuntu_dualboot.bat` auto-extracts `.tar.zst` via built-in Windows `tar`)
 
 ### Step 2: Create the `linux` Partition on UFS
 
