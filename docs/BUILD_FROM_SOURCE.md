@@ -79,7 +79,7 @@ bash scripts/build_kernel_snapd.sh
 2. 幂等应用本仓库与社区稳定性内核补丁：
    - `scripts/patches/0001-drm-msm-gem-lock-before-put-iova-spaces.patch`（ROCKNIX / `Unnho`）：修复 `msm_gem_close` / `msm_gem_vma_put` 销毁竞态，防止 `kwin_wayland` Oops。
    - `scripts/patches/0002-drm-msm-dpu-enable-commit-rpm-guard.patch`（`buiduytan96`）：DPU `enable_commit` 错误返回与 vblank/counter RPM 保护。
-   - `scripts/patches/0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch`（`ABC9118`）：移除 `MIPI_DSI_CLOCK_NON_CONTINUOUS` 防 120/144Hz 短 vblank 彩条，并为板级 DTS 开启 `&pmk8550_rtc { qcom,allow-set-time; }`。
+   - `scripts/patches/0003-panel-nt36532-continuous-clock.patch`（`ABC9118`）：移除 `MIPI_DSI_CLOCK_NON_CONTINUOUS` 防 120/144Hz 短 vblank 彩条。
    - `scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch`：将 PM8550 4CH（`v0p1`）的 Torch 步进电流修正为 `12.5mA/step`（消除 `0x49` 硬件故障）。
    - `scripts/patches/oneplus-pogo-dynamic-input.patch`：分离独立 Switch 设备 `OnePlus Pogo Tablet Mode Switch`（`SW_TABLET_MODE`），仅在磁吸键盘真正连接时才注册键盘/触控板节点。
    - `scripts/patch_nt36532_144hz.py`：为 CSOT NT36532 屏幕增加 144Hz 模式及相同像素时钟的无缝切频判断。
@@ -153,7 +153,7 @@ g++ -O2 -std=c++17 -fPIC scripts/caihong_flashlight_gui/main.cpp \
 | :--- | :--- | :--- |
 | `0001-drm-msm-gem-lock-before-put-iova-spaces.patch` | 内核 `drivers/gpu/drm/msm/msm_gem*.c` | （ROCKNIX / `Unnho`）修复 `put_iova_spaces` 并发锁与 VMA 快照，消除 `kwin_wayland` 闪退 Oops |
 | `0002-drm-msm-dpu-enable-commit-rpm-guard.patch` | 内核 `drivers/gpu/drm/msm/disp/dpu1/*` | （`buiduytan96`）传播 `enable_commit` RPM 错误并保护 vblank/counter 寄存器访问 |
-| `0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch` | 内核 `panel-novatek-nt36532.c` & `sm8650-oneplus-caihong.dts` | （`ABC9118`）高刷档改为 DSI 连续时钟消除彩条，同时启用 PMK8550 RTC `qcom,allow-set-time` 修复 `hwclock -w` |
+| `0003-panel-nt36532-continuous-clock.patch` | 内核 `panel-novatek-nt36532.c` | （`ABC9118`）高刷档改为 DSI 连续时钟消除 120/144Hz 短 vblank 彩条 |
 | `leds-qcom-flash-pm8550-torch-ires.patch` | 内核 `drivers/leds/flash/leds-qcom-flash.c` | PM8550 4CH `v0p1` Torch 模式改用 12.5mA/step，消除过流/硬件故障标志 `0x49` |
 | `oneplus-pogo-dynamic-input.patch` | 内核 `drivers/input/keyboard/oneplus_pogo.c` | 分离 `SW_TABLET_MODE` 开关，未连接磁吸键盘时不生成虚拟 Keyboard/Touchpad |
 | `caihong-flashlight-sysfs-first.patch` | `caihong-linux-rootfs` 内 `caihong-flashlight` | 优先通过 `yellow:flash-0` sysfs 控制，跳过开路 `white:flash` 并防 V4L2 卡死 |

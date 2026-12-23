@@ -16,7 +16,7 @@ on:
         type: string
         default: 'main'
       apply_community_patches:
-        description: 'Apply vetted community stability patches (msm_gem, dpu RPM, nt36532 clock + RTC)'
+        description: 'Apply vetted community stability patches (msm_gem, dpu RPM, nt36532 continuous clock)'
         type: boolean
         default: true
   workflow_call:

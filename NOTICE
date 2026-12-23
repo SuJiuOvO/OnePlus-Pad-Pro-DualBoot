@@ -27,8 +27,7 @@ fixes from the following open-source projects and community contributors:
 
 - **ABC9118/linux** (`d6c3e44`) (GPL-2.0)
   `panel-novatek-nt36532` continuous DSI clock-lane fix for 120/144Hz short
-  vblank scanline artifacts and board-level `&pmk8550_rtc { qcom,allow-set-time; }`
-  (`scripts/patches/0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch`).
+  vblank scanline artifacts (`scripts/patches/0003-panel-nt36532-continuous-clock.patch`).
 
 - **onlymykazari** (`05d4662`) (GPL-2.0)
   Single-system `PARTLABEL=userdata` safety guard for `caihong-slot` and

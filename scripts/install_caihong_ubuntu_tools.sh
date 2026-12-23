@@ -16,6 +16,7 @@ FORCE_REBUILD_TOOLS="${FORCE_REBUILD_TOOLS:-0}"
 PPD_CACHE="${PPD_CACHE:-/var/cache/caihong_ppd}"
 
 PPD_COMMIT="1a151ccd8bb42c050960f65ca3dee31effde6b36"
+PPD_REPO="https://gitlab.freedesktop.org/upower/power-profiles-daemon.git"
 PPD_URL="https://gitlab.freedesktop.org/upower/power-profiles-daemon/-/archive/${PPD_COMMIT}/power-profiles-daemon-${PPD_COMMIT}.tar.gz"
 PPD_SHA256="a0c3514a84f43df2b6b331d11ec2497fe83e2e9db666a7ff1336cfefae63020d"
 PPD_PATCH="$ROOTFS_REPO/packaging/power-profiles-daemon-caihong/0001-qcom-cpufreq.patch"
@@ -106,21 +107,38 @@ fi
 
 echo "[tools] 3/3 Building upstream-patched power-profiles-daemon (qcom_cpufreq driver)..."
 [ -f "$PPD_PATCH" ] || { echo "[FATAL] Missing $PPD_PATCH" >&2; exit 1; }
-mkdir -p "$PPD_CACHE"
+mkdir -p "$PPD_CACHE" "$WORK_DIR/ppd-src"
 PPD_TAR="$PPD_CACHE/power-profiles-daemon-${PPD_COMMIT}.tar.gz"
-if [ ! -f "$PPD_TAR" ] || ! printf '%s  %s\n' "$PPD_SHA256" "$PPD_TAR" | sha256sum -c --status; then
-    curl -fsSL --retry 4 --retry-delay 2 -o "${PPD_TAR}.tmp" "$PPD_URL"
-    printf '%s  %s\n' "$PPD_SHA256" "${PPD_TAR}.tmp" | sha256sum -c --status
-    mv -f "${PPD_TAR}.tmp" "$PPD_TAR"
+PPD_EXTRACTED=0
+if [ -f "$PPD_TAR" ] && printf '%s  %s\n' "$PPD_SHA256" "$PPD_TAR" | sha256sum -c --status; then
+    tar -xzf "$PPD_TAR" -C "$WORK_DIR/ppd-src" --strip-components=1
+    PPD_EXTRACTED=1
+else
+    if curl -fsSL --retry 2 --retry-delay 2 -o "${PPD_TAR}.tmp" "$PPD_URL" \
+        && printf '%s  %s\n' "$PPD_SHA256" "${PPD_TAR}.tmp" | sha256sum -c --status; then
+        mv -f "${PPD_TAR}.tmp" "$PPD_TAR"
+        tar -xzf "$PPD_TAR" -C "$WORK_DIR/ppd-src" --strip-components=1
+        PPD_EXTRACTED=1
+    else
+        rm -f "${PPD_TAR}.tmp"
+        echo "[tools] Tarball fetch skipped/mismatched; fetching commit $PPD_COMMIT via git..."
+        git init -q "$WORK_DIR/ppd-git"
+        git -C "$WORK_DIR/ppd-git" remote add origin "$PPD_REPO"
+        git -C "$WORK_DIR/ppd-git" fetch --depth=1 origin "$PPD_COMMIT"
+        [ "$(git -C "$WORK_DIR/ppd-git" rev-parse FETCH_HEAD)" = "$PPD_COMMIT" ] || {
+            echo "[FATAL] Fetched PPD commit mismatch" >&2
+            exit 1
+        }
+        git -C "$WORK_DIR/ppd-git" archive --format=tar FETCH_HEAD | tar -xf - -C "$WORK_DIR/ppd-src"
+        PPD_EXTRACTED=1
+    fi
 fi
-
-mkdir -p "$WORK_DIR/ppd-src"
-tar -xzf "$PPD_TAR" -C "$WORK_DIR/ppd-src" --strip-components=1
+[ "$PPD_EXTRACTED" = "1" ] || { echo "[FATAL] Failed to obtain power-profiles-daemon source" >&2; exit 1; }
 patch -d "$WORK_DIR/ppd-src" -Np1 --batch -i "$PPD_PATCH"
 
 can_host_build_ppd() {
     [ "$HOST_ARCH" = "aarch64" ] || [ "$HOST_ARCH" = "arm64" ] || return 1
-    for tool in meson ninja pkg-config gcc; do
+    for tool in meson ninja pkg-config gcc xmllint; do
         command -v "$tool" >/dev/null 2>&1 || return 1
     done
     for dep in glib-2.0 gudev-1.0 upower-glib polkit-gobject-1; do
@@ -140,22 +158,23 @@ else
     cp -a "$WORK_DIR/ppd-src" "$ROOTFS/var/tmp/caihong-ppd-src"
     chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
     chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        gcc libc6-dev meson ninja-build pkg-config \
+        gcc libc6-dev meson ninja-build pkg-config libxml2-utils \
         libglib2.0-dev libgudev-1.0-dev libupower-glib-dev libpolkit-gobject-1-dev
-    chroot "$ROOTFS" meson setup /var/tmp/caihong-ppd-build /var/tmp/caihong-ppd-src \
+    chroot "$ROOTFS" env TMPDIR=/tmp meson setup /var/tmp/caihong-ppd-build /var/tmp/caihong-ppd-src \
         --prefix=/usr --libexecdir=libexec --buildtype=release \
         -Dtests=false -Dgtk_doc=false
-    chroot "$ROOTFS" ninja -C /var/tmp/caihong-ppd-build
-    chroot "$ROOTFS" ninja -C /var/tmp/caihong-ppd-build install
+    chroot "$ROOTFS" env TMPDIR=/tmp ninja -C /var/tmp/caihong-ppd-build
+    chroot "$ROOTFS" env TMPDIR=/tmp ninja -C /var/tmp/caihong-ppd-build install
     rm -rf "$ROOTFS/var/tmp/caihong-ppd-src" "$ROOTFS/var/tmp/caihong-ppd-build"
     chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove \
-        gcc libc6-dev libssl-dev meson ninja-build pkg-config \
+        gcc libc6-dev libssl-dev meson ninja-build pkg-config libxml2-utils \
         libglib2.0-dev libgudev-1.0-dev libupower-glib-dev libpolkit-gobject-1-dev || true
     chroot "$ROOTFS" apt-get clean
 fi
 
 PPD_BIN="$ROOTFS/usr/libexec/power-profiles-daemon"
 [ -x "$PPD_BIN" ] || { echo "[FATAL] Missing $PPD_BIN after PPD install" >&2; exit 1; }
+[ -f "$ROOTFS/usr/bin/powerprofilesctl" ] && chmod 0755 "$ROOTFS/usr/bin/powerprofilesctl"
 grep -aq 'qcom_cpufreq' "$PPD_BIN" || {
     echo "[FATAL] power-profiles-daemon built without qcom_cpufreq driver" >&2
     exit 1

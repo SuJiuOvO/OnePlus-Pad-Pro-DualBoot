@@ -51,7 +51,7 @@ if [ "$APPLY_COMMUNITY_PATCHES" = "1" ]; then
     PATCH_LIST+=(
         0001-drm-msm-gem-lock-before-put-iova-spaces.patch
         0002-drm-msm-dpu-enable-commit-rpm-guard.patch
-        0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch
+        0003-panel-nt36532-continuous-clock.patch
     )
 fi
 PATCH_LIST+=(
@@ -139,7 +139,7 @@ make -C "$LINUX_DIR" O="$KERNEL_OUT" ARCH=arm64 \
     INSTALL_MOD_PATH="$MODULE_TREE" modules_install
 
 if command -v zstd >/dev/null 2>&1; then
-    tar --zstd -cf "$MODULE_ARCHIVE" -C "$MODULE_TREE/lib/modules" "$KVER"
+    tar --owner=0 --group=0 --numeric-owner --zstd -cf "$MODULE_ARCHIVE" -C "$MODULE_TREE/lib/modules" "$KVER"
     echo "Packed modules archive: $MODULE_ARCHIVE"
 fi
 
