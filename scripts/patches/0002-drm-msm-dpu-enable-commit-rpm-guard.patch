@@ -1,0 +1,245 @@
+From 49a31a1cbf1e795d8fbf82b8136a0380778d974a Mon Sep 17 00:00:00 2001
+From: buiduytan96 <buiduytan96@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 21:39:25 +0700
+Subject: [PATCH] drm/msm/dpu: handle enable_commit failure and guard vblank
+ timestamp/counter RPM
+
+Propagate pm_runtime_resume_and_get() errors from enable_commit() so
+msm_atomic_commit_tail() and msm_atomic_async_commit() abort cleanly
+instead of touching unclocked DPU/DSI registers when MDSS resume fails.
+
+Also wrap dpu_crtc_funcs.get_vblank_timestamp and guard
+dpu_crtc_get_vblank_counter() with pm_runtime_get_if_in_use() plus a
+hwmode.crtc_clock check, preventing follow-up commit_work calls from
+hitting drm_WARN_ON_ONCE in drm_crtc_vblank_helper_get_vblank_timestamp()
+or reading unclocked INTF counters after an aborted modeset commit.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c | 57 +++++++++++++++++++++---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c  |  4 +-
+ drivers/gpu/drm/msm/disp/mdp4/mdp4_kms.c |  4 +-
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_kms.c |  4 +-
+ drivers/gpu/drm/msm/msm_atomic.c         | 39 +++++++++++++++-
+ drivers/gpu/drm/msm/msm_kms.h            |  2 +-
+ 6 files changed, 95 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 778ae08e2..4c82e143f 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -11,6 +11,7 @@
+ #include <linux/debugfs.h>
+ #include <linux/ktime.h>
+ #include <linux/bits.h>
++#include <linux/pm_runtime.h>
+ 
+ #include <drm/drm_atomic.h>
+ #include <drm/drm_blend.h>
+@@ -187,13 +188,57 @@ cleanup:
+ 
+ static u32 dpu_crtc_get_vblank_counter(struct drm_crtc *crtc)
+ {
+-	struct drm_encoder *encoder = get_encoder_from_crtc(crtc);
+-	if (!encoder) {
+-		DRM_ERROR("no encoder found for crtc %d\n", crtc->index);
++	struct dpu_kms *dpu_kms = _dpu_crtc_get_kms(crtc);
++	struct drm_encoder *encoder;
++	u32 count = 0;
++	int rpm;
++
++	if (!dpu_kms || !dpu_kms->pdev)
+ 		return 0;
+-	}
+ 
+-	return dpu_encoder_get_vsync_count(encoder);
++	rpm = pm_runtime_get_if_in_use(&dpu_kms->pdev->dev);
++	if (!rpm)
++		return 0;
++
++	encoder = get_encoder_from_crtc(crtc);
++	if (!encoder)
++		DRM_ERROR("no encoder found for crtc %d\n", crtc->index);
++	else
++		count = dpu_encoder_get_vsync_count(encoder);
++
++	if (rpm > 0)
++		pm_runtime_put(&dpu_kms->pdev->dev);
++
++	return count;
++}
++
++static bool dpu_crtc_get_vblank_timestamp(struct drm_crtc *crtc,
++					  int *max_error,
++					  ktime_t *vblank_time,
++					  bool in_vblank_irq)
++{
++	struct dpu_kms *dpu_kms = _dpu_crtc_get_kms(crtc);
++	bool ret = false;
++	int rpm;
++
++	if (!dpu_kms || !dpu_kms->pdev || !drm_dev_has_vblank(crtc->dev) ||
++	    drm_crtc_index(crtc) >= crtc->dev->num_crtcs)
++		return false;
++
++	rpm = pm_runtime_get_if_in_use(&dpu_kms->pdev->dev);
++	if (!rpm)
++		return false;
++
++	if (drm_crtc_vblank_crtc(crtc)->hwmode.crtc_clock)
++		ret = drm_crtc_vblank_helper_get_vblank_timestamp(crtc,
++								  max_error,
++								  vblank_time,
++								  in_vblank_irq);
++
++	if (rpm > 0)
++		pm_runtime_put(&dpu_kms->pdev->dev);
++
++	return ret;
+ }
+ 
+ static int dpu_crtc_get_lm_crc(struct drm_crtc *crtc,
+@@ -1857,7 +1902,7 @@ static const struct drm_crtc_funcs dpu_crtc_funcs = {
+ 	.set_crc_source = dpu_crtc_set_crc_source,
+ 	.enable_vblank  = msm_crtc_enable_vblank,
+ 	.disable_vblank = msm_crtc_disable_vblank,
+-	.get_vblank_timestamp = drm_crtc_vblank_helper_get_vblank_timestamp,
++	.get_vblank_timestamp = dpu_crtc_get_vblank_timestamp,
+ 	.get_vblank_counter = dpu_crtc_get_vblank_counter,
+ };
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index da3556eb6..859ed4332 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -437,10 +437,10 @@ static void dpu_kms_disable_vblank(struct msm_kms *kms, struct drm_crtc *crtc)
+ 	dpu_crtc_vblank(crtc, false);
+ }
+ 
+-static void dpu_kms_enable_commit(struct msm_kms *kms)
++static int dpu_kms_enable_commit(struct msm_kms *kms)
+ {
+ 	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+-	pm_runtime_get_sync(&dpu_kms->pdev->dev);
++	return pm_runtime_resume_and_get(&dpu_kms->pdev->dev);
+ }
+ 
+ static void dpu_kms_disable_commit(struct msm_kms *kms)
+diff --git a/drivers/gpu/drm/msm/disp/mdp4/mdp4_kms.c b/drivers/gpu/drm/msm/disp/mdp4/mdp4_kms.c
+index 9b1d1982e..73dd05597 100644
+--- a/drivers/gpu/drm/msm/disp/mdp4/mdp4_kms.c
++++ b/drivers/gpu/drm/msm/disp/mdp4/mdp4_kms.c
+@@ -74,10 +74,10 @@ static int mdp4_hw_init(struct msm_kms *kms)
+ 	return 0;
+ }
+ 
+-static void mdp4_enable_commit(struct msm_kms *kms)
++static int mdp4_enable_commit(struct msm_kms *kms)
+ {
+ 	struct mdp4_kms *mdp4_kms = to_mdp4_kms(to_mdp_kms(kms));
+-	mdp4_enable(mdp4_kms);
++	return mdp4_enable(mdp4_kms);
+ }
+ 
+ static void mdp4_disable_commit(struct msm_kms *kms)
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_kms.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_kms.c
+index 3934cd060..a5bc9624f 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_kms.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_kms.c
+@@ -148,10 +148,10 @@ static const struct drm_private_state_funcs mdp5_global_state_funcs = {
+ 	.atomic_print_state = mdp5_global_print_state,
+ };
+ 
+-static void mdp5_enable_commit(struct msm_kms *kms)
++static int mdp5_enable_commit(struct msm_kms *kms)
+ {
+ 	struct mdp5_kms *mdp5_kms = to_mdp5_kms(to_mdp_kms(kms));
+-	pm_runtime_get_sync(&mdp5_kms->pdev->dev);
++	return pm_runtime_resume_and_get(&mdp5_kms->pdev->dev);
+ }
+ 
+ static void mdp5_disable_commit(struct msm_kms *kms)
+diff --git a/drivers/gpu/drm/msm/msm_atomic.c b/drivers/gpu/drm/msm/msm_atomic.c
+index 0eaadbeca..26999e32c 100644
+--- a/drivers/gpu/drm/msm/msm_atomic.c
++++ b/drivers/gpu/drm/msm/msm_atomic.c
+@@ -59,9 +59,32 @@ static void unlock_crtcs(struct msm_kms *kms, unsigned int crtc_mask)
+ 		mutex_unlock(&kms->commit_lock[drm_crtc_index(crtc)]);
+ }
+ 
++static void msm_atomic_abort_commit(struct drm_device *dev,
++				    struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *new_crtc_state;
++	struct drm_crtc *crtc;
++	int i;
++
++	for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
++		unsigned long flags;
++
++		spin_lock_irqsave(&dev->event_lock, flags);
++		if (new_crtc_state->event) {
++			drm_crtc_send_vblank_event(crtc, new_crtc_state->event);
++			new_crtc_state->event = NULL;
++		}
++		spin_unlock_irqrestore(&dev->event_lock, flags);
++	}
++
++	drm_atomic_helper_commit_hw_done(state);
++	drm_atomic_helper_cleanup_planes(dev, state);
++}
++
+ static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
+ {
+ 	unsigned crtc_mask = BIT(crtc_idx);
++	int ret;
+ 
+ 	trace_msm_atomic_async_commit_start(crtc_mask);
+ 
+@@ -74,7 +97,12 @@ static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
+ 
+ 	kms->pending_crtc_mask &= ~crtc_mask;
+ 
+-	kms->funcs->enable_commit(kms);
++	ret = kms->funcs->enable_commit(kms);
++	if (ret) {
++		drm_err(kms->dev, "failed to enable async commit: %d\n", ret);
++		unlock_crtcs(kms, crtc_mask);
++		goto out;
++	}
+ 
+ 	vblank_get(kms, crtc_mask);
+ 
+@@ -305,10 +333,17 @@ void msm_atomic_commit_tail(struct drm_atomic_commit *state)
+ 	unsigned crtc_mask = get_crtc_mask(state);
+ 	bool async = can_do_async(state, &async_crtc);
+ 	bool seamless = msm_atomic_is_seamless_mode_switch(state);
++	int ret;
+ 
+ 	trace_msm_atomic_commit_tail_start(async, crtc_mask);
+ 
+-	kms->funcs->enable_commit(kms);
++	ret = kms->funcs->enable_commit(kms);
++	if (ret) {
++		drm_err(dev, "failed to enable commit: %d\n", ret);
++		msm_atomic_abort_commit(dev, state);
++		trace_msm_atomic_commit_tail_finish(async, crtc_mask);
++		return;
++	}
+ 
+ 	/*
+ 	 * Ensure any previous (potentially async) commit has
+diff --git a/drivers/gpu/drm/msm/msm_kms.h b/drivers/gpu/drm/msm/msm_kms.h
+index f25b31e50..02caaceed 100644
+--- a/drivers/gpu/drm/msm/msm_kms.h
++++ b/drivers/gpu/drm/msm/msm_kms.h
+@@ -58,7 +58,7 @@ struct msm_kms_funcs {
+ 	 * If mdp4 is migrated to runpm, we could probably drop these
+ 	 * and use runpm directly.
+ 	 */
+-	void (*enable_commit)(struct msm_kms *kms);
++	int (*enable_commit)(struct msm_kms *kms);
+ 	void (*disable_commit)(struct msm_kms *kms);
+ 
+ 	/**
+-- 
+2.51.0.windows.1
+

@@ -7,12 +7,13 @@ ROOTFS_REPO="${ROOTFS_REPO:-$WORKSPACE/caihong-linux-rootfs}"
 FIRMWARE_DIR="$ROOTFS_REPO/firmware"
 VERIFY_SCRIPT="$ROOTFS_REPO/scripts/verify-caihong-release.py"
 
-BUILD_ROOT="/var/cache/caihong_kernel_build"
-KERNEL_OUT="$BUILD_ROOT/out"
-MODULE_TREE="$BUILD_ROOT/modules-current"
-ARTIFACT_BOOT="$BUILD_ROOT/caihong-boot-linux.img"
-ARTIFACT_MANIFEST="$BUILD_ROOT/caihong-boot-linux.manifest.json"
-DEPLOY_BOOT="$WORKSPACE/deploy/boot/caihong-boot-linux.img"
+BUILD_ROOT="${BUILD_ROOT:-/var/cache/caihong_kernel_build}"
+ROOTFS="${ROOTFS:-/var/cache/ubuntu_kde_build}"
+KERNEL_OUT="${KERNEL_OUT:-$BUILD_ROOT/out}"
+MODULE_TREE="${MODULE_TREE:-$BUILD_ROOT/modules-current}"
+ARTIFACT_BOOT="${ARTIFACT_BOOT:-$BUILD_ROOT/caihong-boot-linux.img}"
+ARTIFACT_MANIFEST="${ARTIFACT_MANIFEST:-$BUILD_ROOT/caihong-boot-linux.manifest.json}"
+DEPLOY_BOOT="${DEPLOY_BOOT:-$WORKSPACE/deploy/boot/caihong-boot-linux.img}"
 BACKUP_BOOT="${BACKUP_BOOT:-}"
 
 echo "[1/3] Running verify-caihong-release.py..."
@@ -34,7 +35,7 @@ if [ -n "$BACKUP_BOOT" ]; then
 fi
 python3 "$WORKSPACE/scripts/check_boot_cfg.py" "$DEPLOY_BOOT"
 
-echo "[3/3] Checking new kernel release and syncing modules to /var/cache/ubuntu_kde_build/usr/lib/modules..."
+echo "[3/3] Checking new kernel release and syncing modules to $ROOTFS/usr/lib/modules..."
 KVER="$(ls -1 "$MODULE_TREE/lib/modules")"
 echo "New kernel release: $KVER"
 if [ "$(echo "$KVER" | wc -l)" -ne 1 ]; then
@@ -42,8 +43,8 @@ if [ "$(echo "$KVER" | wc -l)" -ne 1 ]; then
     exit 1
 fi
 
-rm -rf /var/cache/ubuntu_kde_build/usr/lib/modules/*
-cp -a "$MODULE_TREE/lib/modules/$KVER" /var/cache/ubuntu_kde_build/usr/lib/modules/
-chroot /var/cache/ubuntu_kde_build depmod -a "$KVER"
-ls -la /var/cache/ubuntu_kde_build/usr/lib/modules/
+rm -rf "$ROOTFS/usr/lib/modules/"*
+cp -a "$MODULE_TREE/lib/modules/$KVER" "$ROOTFS/usr/lib/modules/"
+chroot "$ROOTFS" depmod -a "$KVER"
+ls -la "$ROOTFS/usr/lib/modules/"
 ls -lh "$DEPLOY_BOOT" ${BACKUP_BOOT:+"$BACKUP_BOOT"}
