@@ -7,7 +7,8 @@
 ## 工作原理
 
 - Android 侧通过 Root 权限（Magisk / KernelSU / APatch）执行内置的原生 UFS BSG / GPT 控制工具 `libqbootctl.so`。
-- `libqbootctl.so` 实际是一个由 `app/src/main/cpp/`（`qbootctl.c`、`bootctrl_impl.c`、`gpt-utils.c`、`ufs-bsg.c`）编译出来的 **ARM64 PIE 可执行文件**；命名为 `.so` 放到 `app/src/main/jniLibs/arm64-v8a/libqbootctl.so` 是为了借助 Android `useLegacyPackaging = true` 让系统自动将其解压到应用原生库目录，从而免去额外释放可执行文件的权限问题。
+- `libqbootctl.so` 由 `app/src/main/cpp/`（`qbootctl.c`、`bootctrl_impl.c`、`gpt-utils.c`、`ufs-bsg.c`）编译为 **ARM64 PIE 可执行文件**，并完整集成了上游 [`linux-msm/qbootctl` PR #8–#12](https://github.com/linux-msm/qbootctl/pull/12) 的 SM8550/SM8650 关键安全修复（含活动槽 Type GUID 正确交换、双 Boot LUN `xbl_config` 断电保护、`0x3F` 重试计数、写前全盘多 LUN UEFI 主/备 GPT CRC 校验与先备后主提交，以及 Android `/dev/block/sd*` 路径兼容）。
+- 命名为 `.so` 放到 `app/src/main/jniLibs/arm64-v8a/libqbootctl.so` 是为了借助 Android `useLegacyPackaging = true` 让系统自动将其解压到应用原生库目录，从而免去额外释放可执行文件的权限问题。
 - 当 `qbootctl` 不可用时，会自动回退调用系统自带的 `bootctl`（`set-active-boot-slot`）完成槽位切换与校验，随后调用 `sync` 并重启平板。
 
 ---
