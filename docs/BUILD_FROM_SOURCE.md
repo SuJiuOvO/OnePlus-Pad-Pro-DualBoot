@@ -13,8 +13,8 @@
 ```bash
 sudo apt-get update
 sudo apt-get install -y \
-  bc bison build-essential cpio flex git kmod libelf-dev libssl-dev \
-  gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+  alsa-utils bc bison build-essential cpio flex git kmod libarchive-tools \
+  libelf-dev libssl-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
   qemu-user-static binfmt-support debootstrap rsync zstd xz-utils \
   e2fsprogs dosfstools parted android-sdk-libsparse-utils \
   python3 curl wget
@@ -27,20 +27,25 @@ sudo apt-get install -y \
 ## 二、 构建数据流总览
 
 ```text
-1. 上游内核 (Osilvfe/linux:caihong-v7.3)
-   + 仓库补丁 (144Hz / PM8550 闪光灯 / Pogo 动态输入)
-   ──▶ [build_kernel_snapd.sh] ──▶ deploy/boot/caihong-boot-linux.img + /var/cache/caihong_kernel_build/modules-current
+1. 上游内核 (Osilvfe/linux:caihong-v7.4)
+   + 本仓与社区稳定性补丁 (msm_gem / DPU RPM / 高刷连续时钟+RTC / 144Hz / PM8550 闪光灯 / Pogo 动态输入)
+   ──▶ [build_kernel_snapd.sh] ──▶ deploy/boot/caihong-boot-linux.img + modules-current + caihong-kernel-modules.tar.zst
 
-2. 官方 Ubuntu Base ARM64 (24.04.5)
-   + 上游平台资源 (caihong-platform-assets.tar.zst / caihong-linux-rootfs)
-   + 参考 Arch RootFS (arch.raw.img 中的硬件 daemon/固件/校准数据)
-   + 仓库扩展包 (deploy/packages/* + scripts/rootfs_overlay/*)
+2. 官方 Ubuntu Base ARM64 (24.04.5，脚本自动拉取或本地提供)
+   + 上游平台仓库 (Osilvfe/caihong-linux-rootfs: firmware / SSC / NPU / Debian ADBD / UCM2 / PPD 补丁)
+   + 阶段 1 产出的内核模块树 (modules-current 或 caihong-kernel-modules.tar.zst，无需 arch.raw.img)
+   + 本仓工具与叠加层 (PR#12 qbootctl / caihong-im-auto / caihong-slot / deploy/packages/*)
    ──▶ [build_ubuntu24_kde_clean.sh] ──▶ /var/cache/ubuntu_kde_build (RootFS) + caihong-ubuntu24-rootfs.ext4.sparse.img
 
-3. 后续只改内核或模块时，无需重跑耗时的 apt 安装：
+3. 后续只改内核或叠加脚本时，无需重跑耗时的 apt 安装：
    ──▶ [verify_and_sync_kernel.sh] 同步新模块到 /var/cache/ubuntu_kde_build
    ──▶ [fast_pack_and_verify.sh]   快速重新打包并校验 sparse 镜像
    ──▶ [verify_ubuntu_kde_rootfs.sh] 全项体检
+
+4. 云端构建（可选，推荐）：直接触发 GitHub Actions 工作流：
+   ──▶ .github/workflows/ci-verify.yml     (脚本检查、单元测试与 CaihongSwitcher.apk)
+   ──▶ .github/workflows/build-kernel.yml  (原生 ARM64 编译 caihong-v7.4 boot_b + 模块包)
+   ──▶ .github/workflows/build-rootfs.yml  (原生 ARM64 构建并校验 Ubuntu 24.04 KDE RootFS)
 ```
 
 ---
@@ -52,34 +57,14 @@ sudo apt-get install -y \
 ### 1. 克隆上游平台仓库与内核源码
 
 ```bash
-# 1) 克隆 Caihong 平台资产、脚本与固件仓库（包含 verify-caihong-release.py 与 firmware/）
-git clone https://github.com/Osilvfe/caihong-linux-rootfs.git
+# 1) 克隆最新上游 Caihong 平台资产、脚本与固件仓库（包含 firmware / SSC / NPU / ADBD / PPD 补丁与 verify-caihong-release.py）
+git clone --depth=1 https://github.com/Osilvfe/caihong-linux-rootfs.git
 
-# 2) 拉取主线 7.3 内核源码与 mkbootimg 工具到 /var/cache/caihong_kernel_build
+# 2) 拉取主线 7.4 内核源码（caihong-v7.4）与 mkbootimg 工具到 /var/cache/caihong_kernel_build
 bash scripts/clone_and_inspect_kernel.sh
 ```
 
-> 所有大体积中间缓存（约数 GB）默认放在 `/var/cache/`，避免污染仓库目录。
-
-### 2. 下载预置引导包、模块与 Ubuntu Base
-
-```bash
-# 下载上游 v0.2 boot 镜像、模块包与 caihong-platform-assets.tar.zst 到 deploy/boot/
-python3 scripts/download_assets.py
-
-# 查看可用的 Ubuntu 24.04 Base ARM64 下载链接并保存到 deploy/rootfs/ubuntu-base-24.04.5-base-arm64.tar.gz
-python3 scripts/find_ubuntu.py
-```
-
-同时需要准备一份上游已提取好硬件底层文件的 **Arch Linux ARM 参考镜像 `arch.raw.img`**（`build_ubuntu24_kde_clean.sh` 会从中只读提取 `caihong-adbd`、`caihong-npu`、`libQnnHtp`、`/var/lib/caihong-ssc` 传感器配置与高通固件/服务模板）：
-
-```bash
-# 下载上游 Arch sparse 分片并合并解压为稀疏镜像（默认落盘到 /var/cache/arch_rootfs/）
-bash scripts/download_arch_rootfs.sh
-
-# 将稀疏镜像还原为 raw ext4 镜像，供后续只读 loop 挂载
-simg2img /var/cache/arch_rootfs/caihong-arch-rootfs.ext4.sparse.img /var/cache/arch.raw.img
-```
+> 所有大体积中间缓存默认放在 `/var/cache/`，避免污染仓库目录。构建流程现已**彻底移除对 2GB `arch.raw.img` 参考镜像的依赖**；`ubuntu-base-24.04.5-base-arm64.tar.gz` 也会在缺失时由构建脚本自动下载（如需加速国内 apt 源，构建时可传 `UBUNTU_MIRROR=http://mirrors.aliyun.com/ubuntu-ports`）。
 
 ---
 
@@ -89,14 +74,17 @@ simg2img /var/cache/arch_rootfs/caihong-arch-rootfs.ext4.sparse.img /var/cache/a
 bash scripts/build_kernel_snapd.sh
 ```
 
-该脚本会按顺序执行以下动作：
+该脚本会自动识别宿主机架构（原生 `aarch64` 或 `x86_64` 交叉编译）并按顺序执行：
 1. 校验 `caihong-linux-rootfs/firmware/SHA256SUMS`。
-2. 幂等应用三项本仓库内核修复：
-   - `scripts/patch_nt36532_144hz.py`：为 CSOT NT36532 屏幕增加 144Hz 模式及非无缝时钟切换判断。
-   - `scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch`：将 PM8550 4CH（`v0p1`）的 Torch 步进电流修正为 `12.5mA/step`（匹配 Android DTBO，消除写亮度报 `0x49` 故障）。
-   - `scripts/patches/oneplus-pogo-dynamic-input.patch`：分离独立 Switch 设备 `OnePlus Pogo Tablet Mode Switch`（`SW_TABLET_MODE`），仅在磁吸键盘真正连接时才注册键盘/触控板节点，使 KDE 平板模式准确触发。
+2. 幂等应用本仓库与社区稳定性内核补丁：
+   - `scripts/patches/0001-drm-msm-gem-lock-before-put-iova-spaces.patch`（ROCKNIX / `Unnho`）：修复 `msm_gem_close` / `msm_gem_vma_put` 销毁竞态，防止 `kwin_wayland` Oops。
+   - `scripts/patches/0002-drm-msm-dpu-enable-commit-rpm-guard.patch`（`buiduytan96`）：DPU `enable_commit` 错误返回与 vblank/counter RPM 保护。
+   - `scripts/patches/0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch`（`ABC9118`）：移除 `MIPI_DSI_CLOCK_NON_CONTINUOUS` 防 120/144Hz 短 vblank 彩条，并为板级 DTS 开启 `&pmk8550_rtc { qcom,allow-set-time; }`。
+   - `scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch`：将 PM8550 4CH（`v0p1`）的 Torch 步进电流修正为 `12.5mA/step`（消除 `0x49` 硬件故障）。
+   - `scripts/patches/oneplus-pogo-dynamic-input.patch`：分离独立 Switch 设备 `OnePlus Pogo Tablet Mode Switch`（`SW_TABLET_MODE`），仅在磁吸键盘真正连接时才注册键盘/触控板节点。
+   - `scripts/patch_nt36532_144hz.py`：为 CSOT NT36532 屏幕增加 144Hz 模式及相同像素时钟的无缝切频判断。
 3. 使用 `caihong_defconfig` 并开启 `CONFIG_SQUASHFS`（XZ/LZ4/LZO/XATTR 等）编译 `Image`、模块和 `sm8650-oneplus-caihong.dtb`。
-4. 安装模块到 `/var/cache/caihong_kernel_build/modules-current`，用 `mkbootimg` 生成 Android Boot v2 镜像，运行上游 `verify-caihong-release.py` 与 `scripts/check_boot_cfg.py`，输出至 `deploy/boot/caihong-boot-linux.img`。
+4. 安装模块到 `/var/cache/caihong_kernel_build/modules-current` 并同时归档为 `caihong-kernel-modules.tar.zst`（供 RootFS 与 CI 直接消费），用 `mkbootimg` 生成 Android Boot v2 镜像并执行 `verify-caihong-release.py` 校验，输出至 `deploy/boot/caihong-boot-linux.img`。
 
 > 若你后续修改了内核并只想重新校验与同步模块到 Ubuntu 构建目录：运行 `sudo bash scripts/verify_and_sync_kernel.sh`。
 
@@ -104,20 +92,18 @@ bash scripts/build_kernel_snapd.sh
 
 ## 五、 第三阶段：构建 Ubuntu 24.04 KDE RootFS 镜像
 
-> 建议顺序：先执行一次完整构建生成 `/var/cache/ubuntu_kde_build`，随后执行 `verify_and_sync_kernel.sh` + `fast_pack_and_verify.sh`，把第二阶段新编译的含补丁内核模块同步进 RootFS 并重新打包。
+> 第二阶段编译的内核模块（`/var/cache/caihong_kernel_build/modules-current` 或 `caihong-kernel-modules.tar.zst`）会直接被第三阶段消费，无需 `arch.raw.img` 也无需再额外手动同步旧版 7.3 模块。
 
 ```bash
-# 1) 首次全量构建 RootFS（若 ADB 公钥不在 $HOME/.android/adbkey.pub，可通过 ADB_PUBKEY 指定）
-sudo ARCH_RAW=/var/cache/arch.raw.img \
-     ADB_PUBKEY=/mnt/c/Users/<你的用户名>/.android/adbkey.pub \
+# 1) 全量构建 RootFS（国内构建可加 UBUNTU_MIRROR=http://mirrors.aliyun.com/ubuntu-ports）
+sudo ADB_PUBKEY=/mnt/c/Users/<你的用户名>/.android/adbkey.pub \
      bash scripts/build_ubuntu24_kde_clean.sh
 
-# 2) 将第二阶段编译的含补丁内核模块 (/var/cache/caihong_kernel_build/modules-current) 同步到 RootFS 缓存
-sudo bash scripts/verify_and_sync_kernel.sh
-
-# 3) 增量打包 RootFS 为 sparse 镜像并通过 verify_ubuntu_kde_rootfs.sh 全项校验
-sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
+# 2) 运行完整体检（ldd、SSC/NPU/ADBD、PPD qcom_cpufreq、caihong-im-auto、CRLF、sparse 元数据）
+sudo bash scripts/verify_ubuntu_kde_rootfs.sh
 ```
+
+> 仅修改了内核并只想刷新模块与重打包时：先运行 `sudo bash scripts/verify_and_sync_kernel.sh`，再运行 `sudo bash scripts/fast_pack_and_verify.sh`。
 
 `build_ubuntu24_kde_clean.sh` 内部共分 10 步，关键处理包括：
 - **基础与桌面环境**：解压 `ubuntu-base-24.04.5-base-arm64.tar.gz`，配置清华/阿里云 `ubuntu-ports` 软件源，安装纯净 KDE Plasma 5.27 Wayland（`kwin-wayland`、`sddm`、`maliit-keyboard`、`fcitx5`、`fcitx5-chinese-addons`、`pipewire`、`network-manager`、`bluez` 等）。
@@ -137,7 +123,7 @@ sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
 如只调整了系统脚本或叠加层配置（`/var/cache/ubuntu_kde_build` 已存在），无需重新 `apt-get install`，直接运行：
 
 ```bash
-sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
+sudo bash scripts/fast_pack_and_verify.sh
 ```
 
 它会同步最新覆盖文件、打包 raw/sparse 镜像并自动调用 `scripts/verify_ubuntu_kde_rootfs.sh` 检查所有服务、依赖库、`ldd`、CRLF 行尾和 sparse 元数据块完整性。
@@ -165,6 +151,9 @@ g++ -O2 -std=c++17 -fPIC scripts/caihong_flashlight_gui/main.cpp \
 
 | 补丁文件 | 作用目标 | 解决的问题 |
 | :--- | :--- | :--- |
+| `0001-drm-msm-gem-lock-before-put-iova-spaces.patch` | 内核 `drivers/gpu/drm/msm/msm_gem*.c` | （ROCKNIX / `Unnho`）修复 `put_iova_spaces` 并发锁与 VMA 快照，消除 `kwin_wayland` 闪退 Oops |
+| `0002-drm-msm-dpu-enable-commit-rpm-guard.patch` | 内核 `drivers/gpu/drm/msm/disp/dpu1/*` | （`buiduytan96`）传播 `enable_commit` RPM 错误并保护 vblank/counter 寄存器访问 |
+| `0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch` | 内核 `panel-novatek-nt36532.c` & `sm8650-oneplus-caihong.dts` | （`ABC9118`）高刷档改为 DSI 连续时钟消除彩条，同时启用 PMK8550 RTC `qcom,allow-set-time` 修复 `hwclock -w` |
 | `leds-qcom-flash-pm8550-torch-ires.patch` | 内核 `drivers/leds/flash/leds-qcom-flash.c` | PM8550 4CH `v0p1` Torch 模式改用 12.5mA/step，消除过流/硬件故障标志 `0x49` |
 | `oneplus-pogo-dynamic-input.patch` | 内核 `drivers/input/keyboard/oneplus_pogo.c` | 分离 `SW_TABLET_MODE` 开关，未连接磁吸键盘时不生成虚拟 Keyboard/Touchpad |
 | `caihong-flashlight-sysfs-first.patch` | `caihong-linux-rootfs` 内 `caihong-flashlight` | 优先通过 `yellow:flash-0` sysfs 控制，跳过开路 `white:flash` 并防 V4L2 卡死 |

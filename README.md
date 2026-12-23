@@ -1,6 +1,6 @@
 # OnePlus Pad Pro (caihong) Dual Boot
 
-> 一加平板 Pro（型号 `OPD2404` / 代号 `caihong`，高通 SM8650 骁龙 8 Gen 3）的 **ColorOS Android (Slot A) + 主线 Linux 7.3 Ubuntu 24.04 ARM64 KDE Plasma Wayland (Slot B)** 裸机双系统完整工程套件。
+> 一加平板 Pro（型号 `OPD2404` / 代号 `caihong`，高通 SM8650 骁龙 8 Gen 3）的 **ColorOS Android (Slot A) + 主线 Linux 7.4 (`caihong-v7.4`) Ubuntu 24.04 LTS ARM64 KDE Plasma Wayland (Slot B)** 裸机双系统完整工程套件。
 
 这个仓库解决的问题是：**在不破坏原版 ColorOS、不使用虚拟机的前提下，让一加平板 Pro 实现原汁原味的原厂安卓与完整桌面级 Ubuntu 24.04 双系统独立共存**，并针对真实平板硬件与日常使用中的顽固 Bug（手电筒故障/卡死、10-bit/UBWC 与 Xwayland 导致的文字花屏和软件闪屏、磁吸键盘虚拟设备干扰平板模式与拼音输入法切换不稳定）做了系统级内核与用户态适配。
 
@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 - **Slot A（Android）**：保持原版 `boot_a`、`dtbo_a`、`super` 与缩容后的 `userdata` 不变，ColorOS 照常启动与使用。
-- **Slot B（Ubuntu）**：在 `boot_b` 写入集成了 `sm8650-oneplus-caihong.dtb` 的主线 Linux 7.3 内核，擦除 `dtbo_b` 防止安卓 DTBO 覆盖主线设备树；内核启动参数指定 `root=PARTLABEL=linux`，直接挂载你在磁盘末尾划出的 `linux` 分区运行完整 KDE Plasma Wayland。
+- **Slot B（Ubuntu）**：在 `boot_b` 写入集成了 `sm8650-oneplus-caihong.dtb` 的主线 Linux 7.4（`caihong-v7.4`）内核，擦除 `dtbo_b` 防止安卓 DTBO 覆盖主线设备树；内核启动参数指定 `root=PARTLABEL=linux`，直接挂载你在磁盘末尾划出的 `linux` 分区运行完整 KDE Plasma Wayland。
 
 ---
 
@@ -40,26 +40,28 @@ flowchart LR
 
 | 模块 | 状态与技术细节 | 对应代码/脚本/补丁 |
 | :--- | :--- | :--- |
-| **显示与高刷** | 3000×2120 屏幕支持 120Hz/144Hz 切换；强制线性 8-bit `AR24`（关闭 10-bit `AR30`、UBWC 与撕裂）+ WebKit/Electron 原生 Wayland，消除文字花屏与窗口闪烁 | [patch_nt36532_144hz.py](scripts/patch_nt36532_144hz.py)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
-| **触控与手写笔** | Novatek NT36532E 触控 + 手写笔支持、自动旋转、电池/供电管理与按键息屏策略 | [build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
-| **输入法与虚拟键盘** | 内核仅在真机磁吸键盘接入时才创建键盘/触控板设备；`caihong-im-auto` 监听实体 QWERTY 键盘热插拔，在 **Maliit 中文拼音虚拟键盘（平板模式）** 与 **Fcitx5 Wayland 拼音（键盘模式）** 间自动无感切换 | [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
+| **显示与高刷** | 3000×2120 屏幕支持 120Hz/144Hz 切换；移除 `MIPI_DSI_CLOCK_NON_CONTINUOUS` 消除高刷短 vblank 彩条，叠加 ROCKNIX `msm_gem` 锁修复与 DPU RPM 保护；强制线性 8-bit `AR24`（关闭 10-bit `AR30`、UBWC 与撕裂）+ WebKit/Electron 原生 Wayland | [patch_nt36532_144hz.py](scripts/patch_nt36532_144hz.py)、[scripts/patches/](scripts/patches)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
+| **触控与电源管理** | Novatek NT36532E 触控 + 手写笔、上游 `caihong-ssc` 自动亮度、上游 `power-profiles-daemon` (`qcom_cpufreq`) 性能档位、`caihong-perf-tune` + zstd zram、PMK8550 RTC 写回（`qcom,allow-set-time`）与按键息屏策略 | [install_caihong_ubuntu_tools.sh](scripts/install_caihong_ubuntu_tools.sh)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
+| **输入法与虚拟键盘** | 内核仅在真机磁吸键盘接入时才创建键盘/触控板设备；`caihong-im-auto` 监听实体 QWERTY 键盘热插拔，在 **Maliit 虚拟键盘** 与 **Fcitx5 Wayland 拼音** 间自动切换，并集成 `buiduytan96` KWin `waitForFinished` 30s 假死破除看门狗 | [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch)、[caihong-im-auto](scripts/rootfs_overlay/usr/local/bin/caihong-im-auto) |
 | **后置手电筒** | 修正 PM8550 4CH Torch 步进电流为 `12.5mA/step`（消除 `0x49` 故障）；脚本优先控制 `yellow:flash-0` sysfs 并配有 Qt6 亮度控制界面 | [leds-qcom-flash-pm8550-torch-ires.patch](scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch)、[caihong-flashlight](scripts/rootfs_overlay/usr/local/sbin/caihong-flashlight)、[main.cpp](scripts/caihong_flashlight_gui/main.cpp) |
 | **相机与视频硬解** | 前后摄像头硬件 ISP (`libcamera 0.7.2` + `qcam`)、高通 Iris VA-API 硬件加速与 BPS striping 过滤补丁 | [libcamera-bps-striping-filter.patch](scripts/patches/libcamera-bps-striping-filter.patch)、[deploy/packages/](deploy/packages) |
-| **Wi-Fi / 蓝牙 / ADB** | 固定美区/5GHz 主动扫描、`btmgmt` FIFO 封装防 systemd 卡死、NVRAM MAC 读写修复、开机 USB ADB 与 SSH | [patch_hardware_mac_btmgmt.py](scripts/patch_hardware_mac_btmgmt.py) |
-| **双系统互切** | Android 端 Jetpack Compose App（内嵌 `libqbootctl.so`）；Ubuntu 端桌面“切换到 Android”图标；Windows `.bat` Fastboot 切槽脚本 | [android_switcher/](android_switcher)、[deploy/](deploy) |
+| **Wi-Fi / 蓝牙 / ADB** | 上游 `v7.4` WCN7850 5GHz 修复 + UFS 3.1 `OCS=4` 修复、`btmgmt` FIFO 封装防 systemd 卡死、NVRAM MAC 读写、开机 USB ADB 与 SSH | [patch_hardware_mac_btmgmt.py](scripts/patch_hardware_mac_btmgmt.py) |
+| **双系统互切（安全加固）** | Android 端 Jetpack Compose App 与 Linux 端共用集成 **`linux-msm/qbootctl` PR #8–#12**（SM8550/SM8650 Type GUID 修复、多 LUN UEFI GPT 校验与断电安全提交）的 `qbootctl`；Linux 端 `caihong-slot` 带 `PARTLABEL=userdata` 防误切护栏 | [android_switcher/](android_switcher)、[caihong-slot](scripts/rootfs_overlay/usr/local/sbin/caihong-slot)、[deploy/](deploy) |
 
 ---
 
 ## 三、 仓库目录导览
 
 ```text
+├── .github/workflows/                 # GitHub Actions 自动化验证与 ARM64 云端构建（APK / Kernel / RootFS）
+├── NOTICE                             # 第三方开源组件与社区补丁署名清单
 ├── README.md                          # 本文档：项目概览、使用教程与排错指南
 ├── docs/
 │   └── BUILD_FROM_SOURCE.md           # 开发者文档：主机环境、内核编译与 RootFS 从零复现完整步骤
 ├── android_switcher/                  # Android 端切系统 App 源码 (Kotlin Compose + JNI qbootctl)
 │   ├── README.md                      # 切换器原理与编译说明
 │   ├── build_qbootctl.ps1             # 使用 Android NDK 编译 libqbootctl.so
-│   └── app/src/main/cpp/              # UFS BSG / GPT A/B 槽位控制 C 源码
+│   └── app/src/main/cpp/              # 集成 PR #8-#12 SM8550/SM8650 GPT 安全校验的 qbootctl C 源码
 ├── deploy/                            # 刷机脚本、分区指引与轻量化辅助工具
 │   ├── README.md                      # 部署目录清单、大镜像说明与默认账号信息
 │   ├── 00_repartition_guide.md        # 无损缩容 userdata 并划出 linux 分区教程
@@ -68,28 +70,23 @@ flowchart LR
 │   ├── switch_to_ubuntu.bat           # Fastboot 切回 Slot B (Ubuntu)
 │   ├── CaihongSwitcher.apk            # 预编译好的 Android 切换器安装包
 │   ├── vbmeta_disabled_b.img          # Slot B 禁用 AVB 验证镜像
-│   ├── tools/qbootctl                 # 预编译 ARM64 通用槽位切换工具
+│   ├── tools/qbootctl                 # 预编译 ARM64 通用槽位切换工具（同步集成 PR #8-#12）
 │   └── packages/                      # 预编译 libcamera、Iris VA-API 与 Qt6 手电筒 GUI
 └── scripts/                           # 内核、RootFS 构建与校验脚本集合
-    ├── clone_and_inspect_kernel.sh    # 拉取上游 Osilvfe/linux (caihong-v7.3) 与 mkbootimg
-    ├── download_assets.py             # 下载上游内核启动包、模块包与平台固件包
-    ├── download_arch_rootfs.sh        # 下载上游 Arch sparse 分片作为平台资产参考源
-    ├── find_ubuntu.py                 # 查询 Ubuntu 24.04 ARM64 Base rootfs 下载地址
-    ├── build_kernel_snapd.sh          # 应用仓库补丁、编译内核并输出 deploy/boot/caihong-boot-linux.img
+    ├── clone_and_inspect_kernel.sh    # 拉取上游 Osilvfe/linux (默认 caihong-v7.4) 与 mkbootimg
+    ├── build_kernel_snapd.sh          # 应用补丁、编译内核与模块包并输出 deploy/boot/caihong-boot-linux.img
     ├── verify_and_sync_kernel.sh      # 校验新编译 boot 镜像并同步模块至 RootFS 缓存
-    ├── build_ubuntu24_kde_clean.sh    # 从零构建纯净 Ubuntu 24.04 KDE Plasma Wayland 镜像
+    ├── install_caihong_ubuntu_tools.sh # 编译安装 qbootctl、nvram-mac、npu-info 与 qcom_cpufreq PPD
+    ├── build_ubuntu24_kde_clean.sh    # 无需 arch.raw.img，直接消费上游源构建 Ubuntu 24.04 KDE 镜像
     ├── fast_pack_and_verify.sh        # 增量同步配置并快速重打包验证 RootFS 镜像
-    ├── verify_ubuntu_kde_rootfs.sh    # RootFS 完整性、CRLF 与 sparse 元数据块自检
+    ├── verify_ubuntu_kde_rootfs.sh    # RootFS 完整性、CRLF、PPD、IM 看门狗与 sparse 元数据块自检
     ├── fix_sparse_zero_metadata.py    # 修正 Android sparse ext4 元数据块（防刷机后挂载损坏）
-    ├── check_boot_cfg.py              # 检查 boot 镜像内嵌 IKCFG 内核配置
-    ├── check_release.py               # 查询上游 Osilvfe/caihong-linux-rootfs Release 资产
-    ├── get_release_urls.py            # 提取上游 Release 下载 URL
-    ├── create_vbmeta_disabled.py      # 从 stock_vbmeta_a.img 生成禁用校验的 vbmeta_disabled_b.img
     ├── patch_nt36532_144hz.py         # 内核 NT36532 屏幕 144Hz 补丁脚本
     ├── patch_hardware_mac_btmgmt.py   # 修复 BlueZ 5.72 btmgmt 在 systemd 下阻塞的问题
     ├── caihong_flashlight_gui/        # Qt6 手电筒图形界面源码 (main.cpp)
-    ├── rootfs_overlay/                # 覆盖写入 RootFS 的定制工具（如新版 caihong-flashlight）
-    └── patches/                       # Git 补丁集合（闪光灯/磁吸键盘/libcamera/手电筒脚本）
+    ├── rootfs_overlay/                # 覆盖写入 RootFS 的定制工具（flashlight / im-auto / slot guard）
+    ├── tests/                         # Python 单元测试（如 test_caihong_im_auto.py）
+    └── patches/                       # 内核与用户态补丁集合（DRM/DPU/高刷/RTC/闪光灯/磁吸键盘/libcamera）
 ```
 
 > 说明：由于 GitHub 单文件限制（100 MB），数 GB 级的系统刷机镜像（`deploy/boot/caihong-boot-linux.img`、`deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img` 及 `caihong-linux-rootfs/` 克隆）已通过 `.gitignore` 排除，需按第四节说明先行构建或放置到位。
@@ -176,5 +173,6 @@ fastboot --disable-verity --disable-verification flash vbmeta_b deploy\vbmeta_di
 
 ## 六、 致谢与上游项目
 
-- 主线内核与平台硬件适配基线：[Osilvfe/caihong-linux-rootfs](https://github.com/Osilvfe/caihong-linux-rootfs) 与 `Osilvfe/linux` (`caihong-v7.3`)
-- UFS 槽位控制实现参考：`qbootctl`
+- 主线内核与平台硬件适配基线：[Osilvfe/caihong-linux-rootfs](https://github.com/Osilvfe/caihong-linux-rootfs) 与 `Osilvfe/linux` (`caihong-v7.4`)
+- UFS 槽位控制与 SM8550/SM8650 UEFI GPT 安全修复：[linux-msm/qbootctl](https://github.com/linux-msm/qbootctl) 及 Jure Rebernik PR #8–#12
+- 社区稳定性与硬件修复参考：`Unnho/linux`（ROCKNIX `msm_gem`）、`buiduytan96`（`dpu` RPM 保护与 KWin `waitForFinished` 看门狗）、`ABC9118`（高刷连续时钟与 RTC）、`onlymykazari`（单系统切槽护栏），完整清单见 [NOTICE](NOTICE)

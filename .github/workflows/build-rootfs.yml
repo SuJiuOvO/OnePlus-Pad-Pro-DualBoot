@@ -1,0 +1,158 @@
+name: Build Ubuntu 24.04 KDE RootFS
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_mode:
+        description: 'Kernel source: rebuild (calls build-kernel.yml) or reuse (latest successful run)'
+        type: choice
+        default: 'rebuild'
+        options: ['rebuild', 'reuse']
+      kernel_run_id:
+        description: 'Optional build-kernel.yml run ID when kernel_mode=reuse (blank = latest success)'
+        type: string
+        default: ''
+      linux_ref:
+        description: 'Upstream Osilvfe/linux ref when kernel_mode=rebuild'
+        type: string
+        default: 'caihong-v7.4'
+      rootfs_repo_ref:
+        description: 'Upstream Osilvfe/caihong-linux-rootfs ref'
+        type: string
+        default: 'main'
+      build_ppd:
+        description: 'Compile upstream qcom_cpufreq power-profiles-daemon'
+        type: boolean
+        default: true
+      enable_s2idle_experimental:
+        description: 'Experimental: unmask sleep targets and include upstream s2idle units'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-rootfs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    if: inputs.kernel_mode == 'rebuild'
+    uses: ./.github/workflows/build-kernel.yml
+    with:
+      linux_ref: ${{ inputs.linux_ref }}
+      rootfs_repo_ref: ${{ inputs.rootfs_repo_ref }}
+
+  rootfs:
+    name: Build & verify Ubuntu 24.04 LTS KDE RootFS (ARM64)
+    needs: [kernel]
+    if: always() && (inputs.kernel_mode == 'reuse' || needs.kernel.result == 'success')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native ARM64 rootfs & PPD build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            alsa-utils android-sdk-libsparse-utils build-essential curl dosfstools \
+            e2fsprogs file git kmod libarchive-tools libglib2.0-dev libgudev-1.0-dev \
+            libpolkit-gobject-1-dev libssl-dev libupower-glib-dev meson ninja-build \
+            parted pkg-config python3 rsync xz-utils zstd
+
+      - name: Download kernel artifacts (from inline job)
+        if: inputs.kernel_mode == 'rebuild'
+        uses: actions/download-artifact@v4
+        with:
+          name: caihong-kernel-boot
+          path: ${{ runner.temp }}/kernel_in
+
+      - name: Download kernel artifacts (from previous build-kernel.yml run)
+        if: inputs.kernel_mode == 'reuse'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RID="${{ inputs.kernel_run_id }}"
+          if [ -z "$RID" ]; then
+            RID="$(gh run list --workflow=build-kernel.yml --branch "$GITHUB_REF_NAME" \
+              --status success --limit 1 --json databaseId --jq '.[0].databaseId // ""')"
+          fi
+          [ -n "$RID" ] || { echo "::error::No successful build-kernel.yml run found; pass kernel_run_id or use kernel_mode=rebuild"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/kernel_in"
+          gh run download "$RID" --name caihong-kernel-boot --dir "$RUNNER_TEMP/kernel_in"
+
+      - name: Checkout upstream Osilvfe/caihong-linux-rootfs
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "${{ inputs.rootfs_repo_ref }}" \
+            https://github.com/Osilvfe/caihong-linux-rootfs.git "$GITHUB_WORKSPACE/caihong-linux-rootfs"
+
+      - name: Build and verify Ubuntu 24.04 KDE RootFS
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/rootfs_work"
+          OUT="$RUNNER_TEMP/rootfs_out"
+          mkdir -p "$WORK" "$OUT"
+
+          PPD_FLAG=1
+          if [ "${{ inputs.build_ppd }}" != "true" ]; then PPD_FLAG=0; fi
+          S2IDLE_FLAG=0
+          if [ "${{ inputs.enable_s2idle_experimental }}" = "true" ]; then S2IDLE_FLAG=1; fi
+
+          sudo env \
+            WORKSPACE="$GITHUB_WORKSPACE" \
+            ROOTFS_REPO="$GITHUB_WORKSPACE/caihong-linux-rootfs" \
+            MODULE_ARCHIVE="$RUNNER_TEMP/kernel_in/caihong-kernel-modules.tar.zst" \
+            ROOTFS="$WORK/ubuntu_kde_build" \
+            IMG_MNT="$WORK/ubuntu_kde_mnt" \
+            RAW_IMG="$WORK/ubuntu24_kde_raw.img" \
+            OUT_DIR="$OUT" \
+            SPARSE_IMG="$OUT/caihong-ubuntu24-rootfs.ext4.sparse.img" \
+            ADBD_CACHE="$WORK/adbd_cache" \
+            PPD_CACHE="$WORK/ppd_cache" \
+            BUILD_PPD="$PPD_FLAG" \
+            ENABLE_S2IDLE_EXPERIMENTAL="$S2IDLE_FLAG" \
+            ADB_PUBKEY="" \
+            bash "$GITHUB_WORKSPACE/scripts/build_ubuntu24_kde_clean.sh"
+
+          sudo env \
+            RAW_IMG="$WORK/ubuntu24_kde_raw.img" \
+            SPARSE_IMG="$OUT/caihong-ubuntu24-rootfs.ext4.sparse.img" \
+            MNT="$WORK/verify_mnt" \
+            REQUIRE_PPD_QCOM="$PPD_FLAG" \
+            bash "$GITHUB_WORKSPACE/scripts/verify_ubuntu_kde_rootfs.sh"
+
+          sudo chown -R "$USER:$USER" "$OUT"
+          rm -f "$WORK/ubuntu24_kde_raw.img"
+
+      - name: Compress and split RootFS for GitHub 2 GiB release limit
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/rootfs_out"
+          SPARSE="$OUT/caihong-ubuntu24-rootfs.ext4.sparse.img"
+          zstd -T0 -q --rm "$SPARSE"
+          ZST="${SPARSE}.zst"
+          SPLIT_BYTES=$((1800 * 1024 * 1024))
+          SZ="$(stat -c %s "$ZST")"
+          if [ "$SZ" -gt "$SPLIT_BYTES" ]; then
+            split -b "$SPLIT_BYTES" -d -a 2 "$ZST" "${ZST}.part-"
+            rm -f "$ZST"
+          fi
+          cp -f "$RUNNER_TEMP/kernel_in/caihong-boot-linux.img" "$OUT/"
+          cp -f "$RUNNER_TEMP/kernel_in/KERNEL_RELEASE" "$OUT/"
+          (cd "$OUT" && sha256sum caihong-* KERNEL_RELEASE > SHA256SUMS.rootfs)
+          ls -lh "$OUT"
+
+      - name: Upload Ubuntu 24.04 KDE RootFS & boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-ubuntu24-kde-rootfs
+          path: ${{ runner.temp }}/rootfs_out/*
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

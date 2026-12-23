@@ -1,0 +1,112 @@
+name: CI Verify & Build CaihongSwitcher APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts-and-tests:
+    name: Script lint & Python unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shell script syntax
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh; do
+            bash -n "$f"
+          done
+          for f in scripts/rootfs_overlay/usr/local/sbin/*; do
+            sh -n "$f"
+          done
+
+      - name: Check Python syntax & run unit tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/*.py scripts/rootfs_overlay/usr/local/bin/caihong-im-auto
+          python3 -m unittest discover -s scripts/tests -v
+
+      - name: Cross-compile Linux ARM64 qbootctl (compile smoke test)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross
+          CPP=android_switcher/app/src/main/cpp
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -Wno-unused-parameter -fPIE -pie -std=gnu11 -D_GNU_SOURCE \
+            -I"$CPP" \
+            "$CPP/qbootctl.c" "$CPP/bootctrl_impl.c" "$CPP/gpt-utils.c" "$CPP/ufs-bsg.c" "$CPP/crc32.c" \
+            -o /tmp/qbootctl-arm64
+          file /tmp/qbootctl-arm64 | grep -q 'ARM aarch64'
+
+  build-apk:
+    name: Build & test CaihongSwitcher APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Install Android SDK platform 35 & NDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$(find "$SDK/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort | tail -1)"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --sdk_root="$SDK" --install "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Build hardened libqbootctl.so with Android NDK
+        run: |
+          set -euo pipefail
+          CLANG="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          STRIP="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          CPP=android_switcher/app/src/main/cpp
+          OUT=android_switcher/app/src/main/jniLibs/arm64-v8a/libqbootctl.so
+          mkdir -p "$(dirname "$OUT")"
+          "$CLANG" -O2 -Wall -Wextra -Wno-unused-parameter -fPIE -pie -std=gnu11 -I"$CPP" \
+            "$CPP/qbootctl.c" "$CPP/bootctrl_impl.c" "$CPP/gpt-utils.c" "$CPP/ufs-bsg.c" "$CPP/crc32.c" \
+            -o "$OUT"
+          "$STRIP" "$OUT"
+          file "$OUT"
+
+      - name: Run Android unit tests & assemble release APK
+        working-directory: android_switcher
+        run: |
+          set -euo pipefail
+          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+          APK="$(find app/build/outputs/apk/release -type f -name '*.apk' | head -n1)"
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libqbootctl.so'
+          cp -f "$APK" CaihongSwitcher.apk
+          sha256sum CaihongSwitcher.apk | tee CaihongSwitcher.apk.sha256
+
+      - name: Upload CaihongSwitcher APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaihongSwitcher-apk
+          path: |
+            android_switcher/CaihongSwitcher.apk
+            android_switcher/CaihongSwitcher.apk.sha256
+          retention-days: 30
+          if-no-files-found: error

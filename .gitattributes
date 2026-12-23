@@ -2,6 +2,8 @@
 *.sh text eol=lf
 *.py text eol=lf
 *.patch text eol=lf
+*.yml text eol=lf
+scripts/rootfs_overlay/** text eol=lf
 caihong-flashlight text eol=lf
 *.bat text eol=crlf
 *.apk binary

@@ -23,11 +23,8 @@
 
 在执行 [02_flash_ubuntu_dualboot.bat](02_flash_ubuntu_dualboot.bat) 前，请先按 [../docs/BUILD_FROM_SOURCE.md](../docs/BUILD_FROM_SOURCE.md) 构建（或自行放入）以下文件到对应位置：
 
-* **`boot/caihong-boot-linux.img`**：主线 Linux 7.3 内核与原生设备树镜像（由 `scripts/build_kernel_snapd.sh` 生成，刷入 `boot_b`）。
-* **`rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`**：Android Sparse 格式 Ubuntu 24.04 KDE RootFS 镜像（由 `scripts/build_ubuntu24_kde_clean.sh` 或 `scripts/fast_pack_and_verify.sh` 生成，刷入 `linux` 分区）。
-* **（仅构建过程需要）**：
-  * `boot/linux-caihong-modules.pkg.tar.zst`、`boot/caihong-platform-assets.tar.zst`（可通过 `python3 scripts/download_assets.py` 拉取）。
-  * `rootfs/ubuntu-base-24.04.5-base-arm64.tar.gz`（Canonical 官方 Ubuntu 24.04.5 Base ARM64 基础包）。
+* **`boot/caihong-boot-linux.img`**：主线 Linux 7.4（`caihong-v7.4`）内核与原生设备树镜像（由 `scripts/build_kernel_snapd.sh` 或 GitHub Actions `build-kernel.yml` 生成，刷入 `boot_b`）。
+* **`rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img`**：Android Sparse 格式 Ubuntu 24.04 KDE RootFS 镜像（由 `scripts/build_ubuntu24_kde_clean.sh` 或 GitHub Actions `build-rootfs.yml` 生成，刷入 `linux` 分区；若下载的是 `.zst.part-*` 分卷，先合并并用 `zstd -d` 解压后再刷写）。
 
 ---
 

@@ -1,0 +1,35 @@
+# Third-Party Notices & Community Attributions
+
+This project (`SuJiuOvO/OnePlus-Pad-Pro-DualBoot`) builds on and incorporates
+fixes from the following open-source projects and community contributors:
+
+- **Osilvfe/linux** (`caihong-v7.4`) & **Osilvfe/caihong-linux-rootfs** (GPL-2.0)
+  Mainline SM8650 OnePlus Pad Pro (`caihong`) kernel, DTS, firmware bundles,
+  SSC sensor stack, NPU/QNN installers, `power-profiles-daemon` `qcom_cpufreq`
+  patch, AudioReach UCM2/topology, and idle/perf tuning (`caihong-perf-tune`,
+  `caihong-zram`).
+
+- **linux-msm/qbootctl** & **Jure Rebernik (PR #8–#12)** (GPL-3.0 / BSD-3-Clause)
+  Qualcomm A/B bootctrl HAL port and SM8550/SM8650 UFS GPT safety series:
+  active type-GUID swap fix, SM8550/SM8650 A/B firmware partition list with
+  dual-LUN `xbl_config` safety, `0x3F` retry count, UEFI primary/backup GPT
+  CRC validation and backup-first atomic commits, 4K backup array fix, and
+  pre-write partition resolution.
+
+- **Unnho/linux** (`1db7eb9`, sourced from **ROCKNIX** `0505-msm_gem-lock-before-put_iova_spaces.patch`) (GPL-2.0)
+  `drm/msm/gem: fix locking before put_iova_spaces` (`scripts/patches/0001-drm-msm-gem-lock-before-put-iova-spaces.patch`).
+
+- **buiduytan96** (`49a31a1` & `bb58ef3`) (GPL-2.0)
+  - `drm/msm/dpu: handle enable_commit failure and guard vblank timestamp/counter RPM` (`scripts/patches/0002-drm-msm-dpu-enable-commit-rpm-guard.patch`).
+  - Non-blocking KWin reconfigure and `/proc/<pid>/stat` (`comm` + `starttime`)
+    watchdog pattern to break KWin `QProcess::waitForFinished()` 30s stalls when
+    switching Wayland InputMethod, adapted into `scripts/rootfs_overlay/usr/local/bin/caihong-im-auto`.
+
+- **ABC9118/linux** (`d6c3e44`) (GPL-2.0)
+  `panel-novatek-nt36532` continuous DSI clock-lane fix for 120/144Hz short
+  vblank scanline artifacts and board-level `&pmk8550_rtc { qcom,allow-set-time; }`
+  (`scripts/patches/0003-panel-nt36532-continuous-clock-and-rtc-set-time.patch`).
+
+- **onlymykazari** (`05d4662`) (GPL-2.0)
+  Single-system `PARTLABEL=userdata` safety guard for `caihong-slot` and
+  `caihong-mark-boot-successful` (`scripts/rootfs_overlay/usr/local/sbin/`).

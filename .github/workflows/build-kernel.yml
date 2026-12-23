@@ -1,0 +1,142 @@
+name: Build Mainline Kernel (caihong-v7.4)
+
+on:
+  workflow_dispatch:
+    inputs:
+      linux_repo:
+        description: 'Upstream Linux repository'
+        type: string
+        default: 'https://github.com/Osilvfe/linux.git'
+      linux_ref:
+        description: 'Upstream Linux branch or tag'
+        type: string
+        default: 'caihong-v7.4'
+      rootfs_repo_ref:
+        description: 'Upstream Osilvfe/caihong-linux-rootfs ref (firmware & verifier)'
+        type: string
+        default: 'main'
+      apply_community_patches:
+        description: 'Apply vetted community stability patches (msm_gem, dpu RPM, nt36532 clock + RTC)'
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      linux_repo:
+        type: string
+        default: 'https://github.com/Osilvfe/linux.git'
+      linux_ref:
+        type: string
+        default: 'caihong-v7.4'
+      rootfs_repo_ref:
+        type: string
+        default: 'main'
+      apply_community_patches:
+        type: boolean
+        default: true
+    outputs:
+      kernel_release:
+        description: 'Built kernelrelease string'
+        value: ${{ jobs.kernel.outputs.kernel_release }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    name: Build Caihong kernel & boot_b image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    outputs:
+      kernel_release: ${{ steps.build.outputs.kernel_release }}
+    env:
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native ARM64 kernel build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio dwarves flex git kmod \
+            libelf-dev libssl-dev python3 rsync zstd
+
+      - name: Checkout upstream firmware & kernel sources
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "${{ inputs.rootfs_repo_ref }}" \
+            https://github.com/Osilvfe/caihong-linux-rootfs.git "$GITHUB_WORKSPACE/caihong-linux-rootfs"
+          BUILD_ROOT="$RUNNER_TEMP/kernel_build" \
+            LINUX_REPO="${{ inputs.linux_repo }}" \
+            LINUX_REF="${{ inputs.linux_ref }}" \
+            bash scripts/clone_and_inspect_kernel.sh
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: kernel-ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.linux_ref }}-${{ hashFiles('scripts/patches/*.patch', 'scripts/patch_nt36532_144hz.py') }}-${{ github.run_id }}
+          restore-keys: |
+            kernel-ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.linux_ref }}-
+            kernel-ccache-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --max-size=2G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+
+      - name: Build patched kernel, modules archive, and boot v2 image
+        id: build
+        run: |
+          set -euo pipefail
+          BUILD_ROOT="$RUNNER_TEMP/kernel_build"
+          OUT_DIR="$RUNNER_TEMP/kernel_out"
+          mkdir -p "$OUT_DIR"
+
+          APPLY_COMM=1
+          if [ "${{ inputs.apply_community_patches }}" != "true" ]; then APPLY_COMM=0; fi
+
+          BUILD_ROOT="$BUILD_ROOT" \
+            ROOTFS_REPO="$GITHUB_WORKSPACE/caihong-linux-rootfs" \
+            DEPLOY_BOOT="$OUT_DIR/caihong-boot-linux.img" \
+            APPLY_COMMUNITY_PATCHES="$APPLY_COMM" \
+            COMMIT_APPLIED_PATCHES=1 \
+            KERNEL_CC="ccache gcc" \
+            KERNEL_HOSTCC="ccache gcc" \
+            bash scripts/build_kernel_snapd.sh
+
+          KVER="$(cat "$BUILD_ROOT/KERNEL_RELEASE")"
+          cp -f "$BUILD_ROOT/KERNEL_RELEASE" "$OUT_DIR/KERNEL_RELEASE"
+          cp -f "$BUILD_ROOT/caihong-boot-linux.manifest.json" "$OUT_DIR/caihong-boot-linux.manifest.json"
+          cp -f "$BUILD_ROOT/caihong-kernel-modules.tar.zst" "$OUT_DIR/caihong-kernel-modules.tar.zst"
+          (cd "$OUT_DIR" && sha256sum caihong-boot-linux.img caihong-kernel-modules.tar.zst > SHA256SUMS.boot)
+          echo "kernel_release=$KVER" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_DIR"
+
+      - name: Save ccache
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: kernel-ccache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.linux_ref }}-${{ hashFiles('scripts/patches/*.patch', 'scripts/patch_nt36532_144hz.py') }}-${{ github.run_id }}
+
+      - name: Upload kernel & boot_b artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-kernel-boot
+          path: |
+            ${{ runner.temp }}/kernel_out/caihong-boot-linux.img
+            ${{ runner.temp }}/kernel_out/caihong-boot-linux.manifest.json
+            ${{ runner.temp }}/kernel_out/caihong-kernel-modules.tar.zst
+            ${{ runner.temp }}/kernel_out/KERNEL_RELEASE
+            ${{ runner.temp }}/kernel_out/SHA256SUMS.boot
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
