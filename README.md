@@ -40,9 +40,9 @@ flowchart LR
 
 | 模块 | 状态与技术细节 | 对应代码/脚本/补丁 |
 | :--- | :--- | :--- |
-| **显示与高刷** | 3000×2120 屏幕支持 120Hz/144Hz 切换；移除 `MIPI_DSI_CLOCK_NON_CONTINUOUS` 消除高刷短 vblank 彩条，叠加 ROCKNIX `msm_gem` 锁修复与 DPU RPM 保护；强制线性 8-bit `AR24`（关闭 10-bit `AR30`、UBWC 与撕裂）+ WebKit/Electron 原生 Wayland | [patch_nt36532_144hz.py](scripts/patch_nt36532_144hz.py)、[scripts/patches/](scripts/patches)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
-| **触控与电源管理** | Novatek NT36532E 触控 + 手写笔、上游 `caihong-ssc` 自动亮度、上游 `power-profiles-daemon` (`qcom_cpufreq`) 性能档位、`caihong-perf-tune` + zstd zram 与按键息屏策略 | [install_caihong_ubuntu_tools.sh](scripts/install_caihong_ubuntu_tools.sh)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
-| **输入法与虚拟键盘** | 内核仅在真机磁吸键盘接入时才创建键盘/触控板设备；`caihong-im-auto` 监听实体 QWERTY 键盘热插拔，在 **Maliit 虚拟键盘** 与 **Fcitx5 Wayland 拼音** 间自动切换，并集成 `buiduytan96` KWin `waitForFinished` 30s 假死破除看门狗 | [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch)、[caihong-im-auto](scripts/rootfs_overlay/usr/local/bin/caihong-im-auto) |
+| **显示与高刷** | 3000×2120 屏幕支持 30/48/50/60/90/120/144Hz（默认 120Hz）；对齐 SM8650 DPU 与 NT36532E **DSC 1.2 RC 参数**（`DRM_DSC_1_2_444`、`first_line_bpg_offset=13` 及 OEM `0x91`/`0x92` 寄存器）根治高对比文字/滚动花屏，移除误写的 `msleep(64)` 消除切频 `vblank timeout`；同时移除 `MIPI_DSI_CLOCK_NON_CONTINUOUS` 并叠加 ROCKNIX `msm_gem` 锁修复与 DPU RPM 保护 | [0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch](scripts/patches/0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch)、[patch_nt36532_144hz.py](scripts/patch_nt36532_144hz.py)、[scripts/patches/](scripts/patches) |
+| **触控、手写笔与电源** | Novatek NT36532E 触控 + 官方手写笔（**120Hz / 60Hz / 30Hz** 档位支持手写笔触控，与 ColorOS / TDDI `0xB2=0x91, 0xB3=0x40` 硬件时序一致）、上游 `caihong-ssc` 自动亮度、上游 `power-profiles-daemon` (`qcom_cpufreq`) 性能档位、`caihong-perf-tune` + zstd zram 与按键息屏策略 | [install_caihong_ubuntu_tools.sh](scripts/install_caihong_ubuntu_tools.sh)、[build_ubuntu24_kde_clean.sh](scripts/build_ubuntu24_kde_clean.sh) |
+| **输入法与虚拟键盘** | 内核仅在真机磁吸键盘接入时才创建键盘/触控板设备；`caihong-im-auto` 监听实体 QWERTY 键盘热插拔（并自动过滤 `OnePlus Pencil Pro Keyboard` 等手写笔蓝牙伪键盘），在 **Maliit 虚拟键盘** 与 **Fcitx5 Wayland 拼音** 间自动切换，并集成 `buiduytan96` KWin `waitForFinished` 30s 假死破除看门狗 | [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch)、[caihong-im-auto](scripts/rootfs_overlay/usr/local/bin/caihong-im-auto) |
 | **后置手电筒** | 修正 PM8550 4CH Torch 步进电流为 `12.5mA/step`（消除 `0x49` 故障）；脚本优先控制 `yellow:flash-0` sysfs 并配有 Qt6 亮度控制界面 | [leds-qcom-flash-pm8550-torch-ires.patch](scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch)、[caihong-flashlight](scripts/rootfs_overlay/usr/local/sbin/caihong-flashlight)、[main.cpp](scripts/caihong_flashlight_gui/main.cpp) |
 | **相机与视频硬解** | 前后摄像头硬件 ISP (`libcamera 0.7.2` + `qcam`)、高通 Iris VA-API 硬件加速与 BPS striping 过滤补丁 | [libcamera-bps-striping-filter.patch](scripts/patches/libcamera-bps-striping-filter.patch)、[deploy/packages/](deploy/packages) |
 | **Wi-Fi / 蓝牙 / ADB** | 上游 `v7.4` WCN7850 5GHz 修复 + UFS 3.1 `OCS=4` 修复、`btmgmt` FIFO 封装防 systemd 卡死、NVRAM MAC 读写、开机 USB ADB 与 SSH | [patch_hardware_mac_btmgmt.py](scripts/patch_hardware_mac_btmgmt.py) |
@@ -165,8 +165,9 @@ fastboot --disable-verity --disable-verification flash vbmeta_b deploy\vbmeta_di
 <summary><b>3. 重启进入 Ubuntu 后手电筒、输入法或画面异常怎么办？</b></summary>
 
 - **手电筒**：本仓库构建流程已内置 PM8550 12.5mA Torch 内核补丁和 sysfs 优先脚本；如手动从上游更新了内核或脚本，请确保重新打包并安装 `scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch` 与 `scripts/rootfs_overlay/usr/local/sbin/caihong-flashlight`。
-- **虚拟键盘不弹 / 拼音无法切出**：平板模式下请确认 `systemctl --user status caihong-im-auto.service` 处于 `active (running)`；该服务依赖 [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch) 隐藏未连接状态的虚拟 Pogo 键盘，从而允许 KDE `maliit-keyboard` 接管触控输入并在接入实体键盘后自动切回 `fcitx5`。
-- **文字花屏 / 窗口闪烁**：检查 `/etc/environment.d/90-caihong-display.conf` 中 `KWIN_DRM_PREFER_COLOR_DEPTH=24`、`FD_MESA_DEBUG=noubwc`、`WEBKIT_DISABLE_DMABUF_RENDERER=1`、`QT_QPA_PLATFORM=wayland;xcb` 及 `kwinrc` 中 `AllowTearing=false` 是否生效。
+- **虚拟键盘不弹 / 拼音无法切出**：平板模式下请确认 `systemctl --user status caihong-im-auto.service` 处于 `active (running)`；该服务依赖 [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch) 隐藏未连接状态的虚拟 Pogo 键盘，并过滤 `OnePlus Pencil Pro Keyboard` 等手写笔蓝牙伪 HID 键盘，从而允许 KDE `maliit-keyboard` 接管触控输入并在接入实体键盘后自动切回 `fcitx5`。
+- **文字花屏 / 滑动闪烁**：请确认已刷入包含 [0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch](scripts/patches/0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch) 的内核（修复主线 `dsi_host.c` 硬编码 DSC 1.1 PRE-SCR 与 NT36532E 缺失 `0x91`/`0x92` 导致的 VESA DSC 1.2 熵解码失配），同时检查 `/etc/environment.d/90-caihong-display.conf` 中 `KWIN_DRM_PREFER_COLOR_DEPTH=24`、`FD_MESA_DEBUG=noubwc`、`WEBKIT_DISABLE_DMABUF_RENDERER=1`、`QT_QPA_PLATFORM=wayland;xcb` 及 `kwinrc` 中 `AllowTearing=false` 是否生效。
+- **官方手写笔在 144Hz / 90Hz 下无反应**：属于 NT36532E TDDI 硬件时序特性——只有 **`120Hz / 60Hz / 30Hz`**（DDIC 寄存器 `0xB2=0x91, 0xB3=0x40` 的 120Hz 基频族）支持官方手写笔触控，`144Hz`（`0x00/0x00`）与 `90Hz / 50Hz / 48Hz`（`0x00/0x80`）不承载手写笔上行时序（ColorOS 原厂同样在手写笔场景锁定 120Hz/60Hz）。系统默认保持 **120Hz**，使用手写笔时切回 `120Hz` / `60Hz` / `30Hz` 即可。
 </details>
 
 ---
@@ -175,4 +176,4 @@ fastboot --disable-verity --disable-verification flash vbmeta_b deploy\vbmeta_di
 
 - 主线内核与平台硬件适配基线：[Osilvfe/caihong-linux-rootfs](https://github.com/Osilvfe/caihong-linux-rootfs) 与 `Osilvfe/linux` (`caihong-v7.4`)
 - UFS 槽位控制与 SM8550/SM8650 UEFI GPT 安全修复：[linux-msm/qbootctl](https://github.com/linux-msm/qbootctl) 及 Jure Rebernik PR #8–#12
-- 社区稳定性与硬件修复参考：`Unnho/linux`（ROCKNIX `msm_gem`）、`buiduytan96`（`dpu` RPM 保护与 KWin `waitForFinished` 看门狗）、`ABC9118`（高刷连续时钟与 RTC）、`onlymykazari`（单系统切槽护栏），完整清单见 [NOTICE](NOTICE)
+- 社区稳定性与硬件修复参考：`Unnho/linux`（ROCKNIX `msm_gem`）、`buiduytan96`（`dpu` RPM 保护与 KWin `waitForFinished` 看门狗）、`ABC9118`（高刷连续时钟）、`onlymykazari`（单系统切槽护栏），完整清单见 [NOTICE](NOTICE)
