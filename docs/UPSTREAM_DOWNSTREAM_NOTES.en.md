@@ -62,7 +62,7 @@ For `Osilvfe/caihong-linux-rootfs`, `ABC9118` (Ubuntu 26.04 GNOME), `buiduytan96
    - Pack kernel module archives with `tar --owner=0 --group=0 --numeric-owner --zstd` so extracted `/usr/lib/modules/*` are owned by `root:root`.
    - Use [scripts/fix_sparse_zero_metadata.py](../scripts/fix_sparse_zero_metadata.py) on Android sparse ext4 RootFS images to prevent Qualcomm/OnePlus Fastboot from skipping zeroed metadata blocks.
    - Never run `loginctl terminate-user ubuntu` when debugging over `caihong-adbd`; restart desktop cleanly via `systemctl stop sddm.service` + `systemctl stop user@1000.service` + `systemctl start sddm.service`.
-5. **Material Ready for Replying to `Osilvfe` on Issue #1**: v7.4 migration & `arch.raw.img` removal, `qbootctl` PR #8–#12 sync, native ARM64 CI, [Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11) (DSC 1.2 + `msleep(64)` fix), and stylus `120/60/30 Hz` + Pencil Pro HID findings.
+5. **Reply to `Osilvfe` on Issue #1**: Replied on 2026-12-23 ([Issue #1 comment](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/issues/1#issuecomment-7988578823), kept Open for follow-up) covering v7.4 migration & `arch.raw.img` removal, `qbootctl` PR #8–#12 sync, native ARM64 CI, [Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11) (DSC 1.2 + `msleep(64)` fix), planned PM8550 torch / Pogo PRs, and stylus `120/60/30 Hz` + Pencil Pro HID findings.
 
 ---
 
@@ -72,6 +72,6 @@ For `Osilvfe/caihong-linux-rootfs`, `ABC9118` (Ubuntu 26.04 GNOME), `buiduytan96
 | :--- | :--- | :--- | :--- |
 | 1 | Submit SM8650/NT36532 DSC 1.2 & mode-switch fix to `Osilvfe/linux` | **Submitted** | [Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11) (3 atomic commits, `checkpatch.pl --strict` clean, awaiting review) |
 | 2 | Review & split remaining kernel PRs (PM8550 Torch, Pogo dynamic input) | Pending review | Audit cross-device `ires` & latest `oneplus_pogo.c` first |
-| 3 | Reply to `Osilvfe` on Issue #1 | Pending | Reference PR #11 and full v7.4 real-device verification |
+| 3 | Reply to `Osilvfe` on Issue #1 | **Replied** | [Issue #1 comment](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/issues/1#issuecomment-7988578823) (referenced PR #11, next kernel PRs & stylus findings; kept Open) |
 | 4 | Update `deploy/CaihongSwitcher.apk` on real device Android slot | Pending | Install next time device switches to Slot A (adds PR #8–#12 `qbootctl`) |
 | 5 | Add `.sparse.img.zst` auto-decompression to `deploy/02_flash_ubuntu_dualboot.bat` & publish Release | Pending | Rebuild RootFS reusing `7.4.0-g02579af60141` kernel artifact |

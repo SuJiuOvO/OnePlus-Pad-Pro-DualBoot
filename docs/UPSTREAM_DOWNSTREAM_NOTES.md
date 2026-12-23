@@ -76,8 +76,8 @@
 * **高通/一加 Fastboot Android Sparse 刷机防损坏**：[scripts/fix_sparse_zero_metadata.py](../scripts/fix_sparse_zero_metadata.py) 强制把 ext4 关键元数据区域内的 `FILL(0)` / `DONT_CARE` 转为 `CHUNK_RAW`，避免未预先 `fastboot erase` 时开机掉进 `emergency_ro`（已附 AST 审计与真实 ext4 sparse 往返单测 [scripts/tests/test_fix_sparse_zero_metadata.py](../scripts/tests/test_fix_sparse_zero_metadata.py)）。
 * **Systemd / ADBD 安全重启桌面**：在 `caihong-adbd` 环境下切忌执行 `loginctl terminate-user ubuntu`（会连带杀掉调试会话），需使用 `systemctl stop sddm.service` + `systemctl stop user@1000.service` 再启动 `sddm.service`。
 
-### 5. 回复 `Osilvfe`（本仓 Issue #1）的备忘要点
-待后续准备回复 `Osilvfe` 时，可直接整理以下高信息密度反馈：
+### 5. 与 `Osilvfe`（本仓 Issue #1）的同步记录
+已于 2026-12-23 在 [Issue #1#issuecomment-7988578823](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/issues/1#issuecomment-7988578823) 回复 `@Osilvfe`（保持 Open 以便继续交流），同步了以下内容：
 1. 感谢其建议，本仓已全面切至 `caihong-v7.4`、解除 `arch.raw.img` 依赖、同步 `qbootctl` PR #8–#12、并上线原生 ARM64 CI；
 2. 分享 **SM8650 / NT36532E DSC 1.2 RC 参数失配（`DRM_DSC_1_1_PRE_SCR` vs `DRM_DSC_1_2_444` + `first_line_bpg_offset=13` + `0x91`/`0x92`）** 实机寄存器证据——这正是 `caihong-linux-rootfs` README 中长期遗留的 *“Occasional small panel artifacts remain”* 的根因；
 3. 分享 `nt36532_mode_switch()` 中 `msleep(64)` 误读 `MIPI_DSI_MSG_BATCH_COMMAND`（`0x40`）导致 `vblank timeout: 400000` 的修复；
@@ -91,6 +91,6 @@
 | :--- | :--- | :--- | :--- |
 | 1 | 提交 SM8650/NT36532 DSC 1.2 与切频去延时修复至 `Osilvfe/linux` | **已提交** | [Osilvfe/linux#11](https://github.com/Osilvfe/linux/pull/11)（3 个原子提交，已过 `checkpatch.pl --strict`，待上游 Review） |
 | 2 | 评估并拆分其余上游内核 PR（PM8550 Torch、Pogo 动态输入）提交至 `Osilvfe/linux` | 待分析 | 核对主线其他机型兼容性与最新 `oneplus_pogo.c` 变更后再提 |
-| 3 | 回复本仓 Issue #1 给 `Osilvfe` | 待分析 | 可附 PR #11 链接与本次全量实机进展 |
+| 3 | 回复本仓 Issue #1 给 `Osilvfe` | **已回复** | [Issue #1 评论](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot/issues/1#issuecomment-7988578823)（已附 PR #11、后续计划与手写笔结论，暂保持 Open 待上游回应） |
 | 4 | 更新实机 Android 侧 `deploy/CaihongSwitcher.apk` | 待执行 | 下次切回 Android 时覆盖安装（含 PR #8–#12 `qbootctl`） |
 | 5 | 为 `deploy/02_flash_ubuntu_dualboot.bat` 增加 `.sparse.img.zst` 自动解压并发布新 Release | 待执行 | 同步重跑一次复用新 `7.4.0-g02579af60141` 内核的 `build-rootfs.yml` |
