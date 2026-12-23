@@ -148,6 +148,31 @@ class CaihongImAutoTests(unittest.TestCase):
             self.mod.write_kwin_im_config(self.mod.MALIIT_DESKTOP, kwinrc=rc)
             self.assertEqual(self.mod.current_kwin_im(kwinrc=rc), self.mod.MALIIT_DESKTOP)
 
+    def test_stylus_fake_hid_keyboard_is_ignored(self):
+        self.assertTrue(
+            self.mod.is_ignored_virtual_or_stylus_keyboard("OnePlus Pencil Pro Keyboard")
+        )
+        self.assertTrue(
+            self.mod.is_ignored_virtual_or_stylus_keyboard("OPPO Smart Pen HID")
+        )
+        self.assertFalse(
+            self.mod.is_ignored_virtual_or_stylus_keyboard("OnePlus Pad Pro Keyboard")
+        )
+        self.assertFalse(
+            self.mod.is_ignored_virtual_or_stylus_keyboard("HHKB Professional Hybrid")
+        )
+        with tempfile.TemporaryDirectory() as td:
+            inp = Path(td)
+            ev = inp / "event8" / "device"
+            (ev / "capabilities").mkdir(parents=True)
+            (ev / "name").write_text("OnePlus Pencil Pro Keyboard\n", encoding="utf-8")
+            (ev / "capabilities" / "key").write_text(
+                "1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe\n",
+                encoding="utf-8",
+            )
+            # Even with full QWERTY key_caps, Pencil Pro HID must be filtered before udevadm
+            self.assertFalse(self.mod.has_real_hardware_keyboard(input_root=inp))
+
 
 if __name__ == "__main__":
     unittest.main()

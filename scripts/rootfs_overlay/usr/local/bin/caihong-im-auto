@@ -39,8 +39,29 @@ IM_CHILD_SPECS = {
 }
 
 
-def has_real_hardware_keyboard() -> bool:
-    for event_dir in sorted(Path("/sys/class/input").glob("event*")):
+NON_KEYBOARD_NAME_TOKENS = (
+    "pencil",
+    "stylus",
+    "smart pen",
+    "oneplus pen",
+    "oppo pen",
+    "stylo",
+)
+
+
+def is_ignored_virtual_or_stylus_keyboard(name: str) -> bool:
+    low = name.strip().lower()
+    return any(tok in low for tok in NON_KEYBOARD_NAME_TOKENS)
+
+
+def has_real_hardware_keyboard(input_root: Path = Path("/sys/class/input")) -> bool:
+    for event_dir in sorted(input_root.glob("event*")):
+        try:
+            dev_name = (event_dir / "device/name").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            dev_name = ""
+        if dev_name and is_ignored_virtual_or_stylus_keyboard(dev_name):
+            continue
         dev_node = f"/dev/input/{event_dir.name}"
         try:
             res = subprocess.run(

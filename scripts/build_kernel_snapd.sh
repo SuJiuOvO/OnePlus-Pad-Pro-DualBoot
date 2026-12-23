@@ -55,6 +55,7 @@ if [ "$APPLY_COMMUNITY_PATCHES" = "1" ]; then
     )
 fi
 PATCH_LIST+=(
+    0004-drm-msm-nt36532-dsc12-rc-and-mode-switch.patch
     leds-qcom-flash-pm8550-torch-ires.patch
     oneplus-pogo-dynamic-input.patch
 )
