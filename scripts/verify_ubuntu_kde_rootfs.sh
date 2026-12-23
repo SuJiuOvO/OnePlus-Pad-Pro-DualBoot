@@ -10,7 +10,8 @@ echo "===================================================================="
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
 SPARSE_IMG="${SPARSE_IMG:-$SCRIPT_DIR/../deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img}"
-MNT="/var/cache/verify_kde_mnt"
+MNT="${MNT:-/var/cache/verify_kde_mnt}"
+REQUIRE_PPD_QCOM="${REQUIRE_PPD_QCOM:-1}"
 
 mkdir -p "$MNT"
 if ! mountpoint -q "$MNT"; then
@@ -73,7 +74,7 @@ for f in \
     fi
 done
 
-reg_count=$(find "$MNT/var/lib/caihong-ssc/root/sensors/registry" -type f 2>/dev/null | wc -l)
+reg_count=$(find "$MNT/var/lib/caihong-ssc/root/sensors" -path '*registry*' -type f 2>/dev/null | wc -l)
 if [ "$reg_count" -gt 100 ]; then
     pass "Sensor registry files present ($reg_count files)"
 else
@@ -167,6 +168,32 @@ if grep -q "TimeoutStartSec=120" "$MNT/etc/systemd/system/caihong-hardware-mac.s
     pass "caihong-hardware-mac uses latest repo script + TimeoutStartSec=120 + btmgmt FIFO stdin fix"
 else
     fail "caihong-hardware-mac script, TimeoutStartSec=120, or btmgmt FIFO fix missing"
+fi
+
+if [ -x "$MNT/usr/local/bin/caihong-im-auto" ] && grep -q "reap_stuck_im_children" "$MNT/usr/local/bin/caihong-im-auto"; then
+    pass "caihong-im-auto includes KWin waitForFinished stall-breaker"
+else
+    fail "caihong-im-auto missing or outdated"
+fi
+
+if [ -x "$MNT/usr/local/sbin/caihong-slot" ] && grep -q "PARTLABEL=userdata" "$MNT/usr/local/sbin/caihong-slot"; then
+    pass "caihong-slot includes single-system PARTLABEL=userdata safety guard"
+else
+    fail "caihong-slot missing or lacks PARTLABEL=userdata safety guard"
+fi
+
+if [ -x "$MNT/usr/local/sbin/caihong-perf-tune" ] && [ -x "$MNT/usr/local/sbin/caihong-zram-start" ] && [ -s "$MNT/etc/environment.d/10-caihong-powerdevil.conf" ]; then
+    pass "Upstream perf-tune, zstd zram, and POWERDEVIL_NO_DDCUTIL installed"
+else
+    fail "Missing perf-tune, zram, or PowerDevil tuning files"
+fi
+
+if [ "$REQUIRE_PPD_QCOM" = "1" ]; then
+    if [ -x "$MNT/usr/libexec/power-profiles-daemon" ] && grep -aq "qcom_cpufreq" "$MNT/usr/libexec/power-profiles-daemon"; then
+        pass "power-profiles-daemon compiled with qcom_cpufreq driver"
+    else
+        fail "power-profiles-daemon missing qcom_cpufreq driver"
+    fi
 fi
 
 if python3 - "$RAW_IMG" "$SPARSE_IMG" "$SCRIPT_DIR" << 'PYEOF'

@@ -10,27 +10,44 @@ echo "===================================================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+ROOTFS_REPO="${ROOTFS_REPO:-$WORKSPACE/caihong-linux-rootfs}"
 BASE_TARBALL="${BASE_TARBALL:-$WORKSPACE/deploy/rootfs/ubuntu-base-24.04.5-base-arm64.tar.gz}"
-MODULES_PKG="${MODULES_PKG:-$WORKSPACE/deploy/boot/linux-caihong-modules.pkg.tar.zst}"
-PLATFORM_TAR="${PLATFORM_TAR:-$WORKSPACE/deploy/boot/caihong-platform-assets.tar.zst}"
-ARCH_RAW="${ARCH_RAW:-/var/cache/arch.raw.img}"
+BASE_URL="${BASE_URL:-https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz}"
+UBUNTU_MIRROR="${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}"
+
+KERNEL_BUILD_ROOT="${KERNEL_BUILD_ROOT:-/var/cache/caihong_kernel_build}"
+MODULE_TREE="${MODULE_TREE:-$KERNEL_BUILD_ROOT/modules-current}"
+MODULE_ARCHIVE="${MODULE_ARCHIVE:-$KERNEL_BUILD_ROOT/caihong-kernel-modules.tar.zst}"
+ADBD_CACHE="${ADBD_CACHE:-/var/cache/caihong_adbd}"
+PPD_CACHE="${PPD_CACHE:-/var/cache/caihong_ppd}"
+BUILD_PPD="${BUILD_PPD:-1}"
+ENABLE_S2IDLE_EXPERIMENTAL="${ENABLE_S2IDLE_EXPERIMENTAL:-0}"
+
 OUT_DIR="${OUT_DIR:-$WORKSPACE/deploy/rootfs}"
 RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
 SPARSE_IMG="${SPARSE_IMG:-$OUT_DIR/caihong-ubuntu24-rootfs.ext4.sparse.img}"
 ADB_PUBKEY="${ADB_PUBKEY:-$HOME/.android/adbkey.pub}"
 
-ARCH_MNT="/var/cache/arch_mnt"
-ROOTFS="/var/cache/ubuntu_kde_build"
-IMG_MNT="/var/cache/ubuntu_kde_mnt"
+ROOTFS="${ROOTFS:-/var/cache/ubuntu_kde_build}"
+IMG_MNT="${IMG_MNT:-/var/cache/ubuntu_kde_mnt}"
 
-mkdir -p "$OUT_DIR" "$ARCH_MNT" "$ROOTFS" "$IMG_MNT"
+mkdir -p "$OUT_DIR" "$(dirname "$BASE_TARBALL")" "$(dirname "$RAW_IMG")" "$IMG_MNT"
 
-# 1. Mount working Arch Linux reference image read-only
-if ! mountpoint -q "$ARCH_MNT"; then
-    mount -o loop,ro "$ARCH_RAW" "$ARCH_MNT"
+# Verify upstream caihong-linux-rootfs repository is present
+if [ ! -d "$ROOTFS_REPO/firmware" ] || [ ! -d "$ROOTFS_REPO/rootfs/archlinuxarm" ]; then
+    echo "ERROR: Missing upstream caihong-linux-rootfs checkout at $ROOTFS_REPO" >&2
+    echo "Run: git clone https://github.com/Osilvfe/caihong-linux-rootfs.git $ROOTFS_REPO" >&2
+    exit 1
 fi
 
-# Clean old GNOME image
+# Auto-fetch Ubuntu 24.04.5 ARM64 base tarball if absent
+if [ ! -s "$BASE_TARBALL" ]; then
+    echo "[0/10] Downloading Ubuntu 24.04.5 ARM64 base tarball..."
+    curl -fsSL --retry 4 --retry-delay 3 -o "${BASE_TARBALL}.tmp" "$BASE_URL"
+    mv -f "${BASE_TARBALL}.tmp" "$BASE_TARBALL"
+fi
+
+# Clean stale mounts/outputs
 umount -lf /tmp/ubu_mnt 2>/dev/null || true
 rm -f "$OUT_DIR/ubu_raw.img" "$OUT_DIR/caihong-ubuntu24-gnome.ext4.sparse.img"
 umount -R "$ROOTFS/dev/pts" "$ROOTFS/dev" "$ROOTFS/sys" "$ROOTFS/proc" 2>/dev/null || true
@@ -70,21 +87,49 @@ exit 101
 EOF
 chmod +x "$ROOTFS/usr/sbin/policy-rc.d"
 
-# Configure fastest ARM64 Ubuntu mirror (Aliyun)
-cat << 'EOF' > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources"
+# Configure ARM64 Ubuntu mirror (override via UBUNTU_MIRROR, e.g. Aliyun in China)
+cat << EOF > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources"
 Types: deb
-URIs: http://mirrors.aliyun.com/ubuntu-ports
+URIs: $UBUNTU_MIRROR
 Suites: noble noble-updates noble-backports noble-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
 
+apt_update_retry() {
+    local try
+    for try in 1 2 3 4 5; do
+        if chroot "$ROOTFS" apt-get update -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30; then
+            return 0
+        fi
+        echo "[apt] update attempt $try failed; clearing lists and retrying..."
+        rm -rf "$ROOTFS/var/lib/apt/lists/"*
+        sleep $((try * 10))
+    done
+    return 1
+}
+
+apt_install_retry() {
+    local try
+    for try in 1 2 3 4 5; do
+        if chroot "$ROOTFS" apt-get install -y --no-install-recommends \
+            -o Acquire::Retries=5 -o Acquire::http::Timeout=60 "$@"; then
+            return 0
+        fi
+        echo "[apt] install attempt $try failed; refreshing lists and retrying..."
+        rm -rf "$ROOTFS/var/lib/apt/lists/"*
+        chroot "$ROOTFS" apt-get update -y >/dev/null 2>&1 || true
+        chroot "$ROOTFS" dpkg --configure -a >/dev/null 2>&1 || true
+        sleep 15
+    done
+    return 1
+}
+
 if [ ! -x "$ROOTFS/usr/bin/plasmashell" ]; then
     echo "[2/10] Installing System Core, Qualcomm QMI/QRTR/ALSA-UCM, and Pure KDE Plasma Wayland..."
-    chroot "$ROOTFS" apt-get update -y
+    apt_update_retry
 
-    # Install core system + hardware + audio + networking + pure KDE Plasma Wayland packages
-    chroot "$ROOTFS" apt-get install -y --no-install-recommends \
+    apt_install_retry \
         systemd systemd-sysv systemd-resolved systemd-timesyncd \
         udev dbus dbus-user-session dbus-x11 \
         sudo polkitd pkexec \
@@ -128,123 +173,122 @@ fi
 
 # Remove Fcitx5 XDG autostart so KWin Wayland manages Maliit touch OSK cleanly without conflict
 rm -f "$ROOTFS/etc/xdg/autostart/org.fcitx.Fcitx5.desktop"
-
 chroot "$ROOTFS" apt-get clean
 
-if [ ! -d "$ROOTFS/usr/lib/modules/7.3.0-g77f2f22ff4f9" ] || [ ! -d "$ROOTFS/usr/lib/firmware/qcom" ]; then
-    echo "[3/10] Installing Kernel 7.3.0-g77f2f22ff4f9 modules and Firmware..."
-    mkdir -p "$ROOTFS/usr/lib/modules"
-    rsync -aHAX --numeric-ids "$ARCH_MNT/usr/lib/modules/" "$ROOTFS/usr/lib/modules/"
-    mkdir -p "$ROOTFS/usr/lib/firmware"
-    rsync -aHAX --numeric-ids --exclude='regulatory.db' --exclude='regulatory.db.p7s' \
-        "$ARCH_MNT/usr/lib/firmware/" "$ROOTFS/usr/lib/firmware/"
+echo "[3/10] Installing Kernel Modules and Verified Qualcomm Firmware (zero arch.raw.img dependency)..."
+mkdir -p "$ROOTFS/usr/lib/modules"
+rm -rf "$ROOTFS/usr/lib/modules/"*
+if [ -d "$MODULE_TREE/lib/modules" ] && [ -n "$(ls -A "$MODULE_TREE/lib/modules" 2>/dev/null)" ]; then
+    rsync -aHAX --numeric-ids "$MODULE_TREE/lib/modules/" "$ROOTFS/usr/lib/modules/"
+elif [ -f "$MODULE_ARCHIVE" ]; then
+    tar --zstd --numeric-owner -xpf "$MODULE_ARCHIVE" -C "$ROOTFS/usr/lib/modules"
 else
-    echo "[3/10] Kernel modules and Firmware already installed in $ROOTFS..."
+    echo "ERROR: No kernel modules found at MODULE_TREE=$MODULE_TREE or MODULE_ARCHIVE=$MODULE_ARCHIVE" >&2
+    echo "Run scripts/build_kernel_snapd.sh first (or pass MODULE_TREE / MODULE_ARCHIVE)." >&2
+    exit 1
 fi
 
-echo "[4/10] Overlaying Caihong Platform Assets, ALSA UCM2, SSC Sensor Root, and NPU Libraries..."
-# Extract caihong-platform-assets.tar.zst AFTER alsa-ucm-conf so Caihong UCM2 sits cleanly on top of /usr/share/alsa/ucm2/lib/
-tar --zstd --numeric-owner -xpf "$PLATFORM_TAR" -C "$ROOTFS"
+(cd "$ROOTFS_REPO/firmware" && sha256sum -c SHA256SUMS >/dev/null)
+mkdir -p "$ROOTFS/usr/lib/firmware"
+rsync -aHAX --numeric-ids \
+    --exclude='SHA256SUMS' \
+    --exclude='SOURCE.md' \
+    --exclude='regulatory.db' \
+    --exclude='regulatory.db.p7s' \
+    "$ROOTFS_REPO/firmware/" "$ROOTFS/usr/lib/firmware/"
 
-# Copy all config/udev/systemd/alsa files from working Arch image that belong to Caihong platform
-cp -a "$ARCH_MNT/etc/bluetooth/main.conf" "$ROOTFS/etc/bluetooth/main.conf"
-cp -a "$ARCH_MNT/etc/caihong-hotspot.conf" "$ROOTFS/etc/caihong-hotspot.conf"
-cp -a "$ARCH_MNT/etc/caihong-pen.json" "$ROOTFS/etc/caihong-pen.json"
-cp -a "$ARCH_MNT/etc/dbus-1/system.d/"* "$ROOTFS/etc/dbus-1/system.d/" 2>/dev/null || true
-cp -f "$WORKSPACE/caihong-linux-rootfs/rootfs/archlinuxarm/etc/dbus-1/system.d/org.caihong.Keyboard1.conf" "$ROOTFS/etc/dbus-1/system.d/org.caihong.Keyboard1.conf"
-sed -i 's/\r$//' "$ROOTFS/etc/dbus-1/system.d/org.caihong.Keyboard1.conf"
-chmod 644 "$ROOTFS/etc/dbus-1/system.d/org.caihong.Keyboard1.conf"
-mkdir -p "$ROOTFS/etc/modules-load.d"
-cp -a "$ARCH_MNT/etc/modules-load.d/caihong.conf" "$ROOTFS/etc/modules-load.d/caihong.conf"
-mkdir -p "$ROOTFS/etc/NetworkManager/conf.d"
-cp -a "$ARCH_MNT/etc/NetworkManager/conf.d/"* "$ROOTFS/etc/NetworkManager/conf.d/"
-mkdir -p "$ROOTFS/etc/systemd/system.conf.d"
-cp -a "$ARCH_MNT/etc/systemd/system.conf.d/"* "$ROOTFS/etc/systemd/system.conf.d/"
-mkdir -p "$ROOTFS/etc/systemd/user"
-cp -a "$ARCH_MNT/etc/systemd/user/"*.slice.d "$ROOTFS/etc/systemd/user/" 2>/dev/null || true
-mkdir -p "$ROOTFS/etc/udev/rules.d"
-cp -a "$ARCH_MNT/etc/udev/rules.d/"* "$ROOTFS/etc/udev/rules.d/"
-mkdir -p "$ROOTFS/etc/xdg"
-cp -a "$ARCH_MNT/etc/xdg/bluedevilglobalrc" "$ROOTFS/etc/xdg/bluedevilglobalrc"
-mkdir -p "$ROOTFS/usr/lib/tmpfiles.d"
-cp -a "$ARCH_MNT/usr/lib/tmpfiles.d/caihong-alsa.conf" "$ROOTFS/usr/lib/tmpfiles.d/caihong-alsa.conf"
-mkdir -p "$ROOTFS/usr/lib/udev/rules.d"
-cp -a "$ARCH_MNT/usr/lib/udev/rules.d/"*caihong* "$ROOTFS/usr/lib/udev/rules.d/"
+# Build fresh AudioReach topology if alsatplg is available on host
+if command -v alsatplg >/dev/null 2>&1 && [ -x "$ROOTFS_REPO/scripts/build-caihong-audioreach-topology.sh" ]; then
+    mkdir -p "$ROOTFS/usr/lib/firmware/qcom/sm8650"
+    "$ROOTFS_REPO/scripts/build-caihong-audioreach-topology.sh" \
+        "$ROOTFS/usr/lib/firmware/qcom/sm8650/SM8650-MTP-tplg.bin" >/dev/null
+fi
 
-# Copy systemd units and drop-ins from working Arch image (/etc/systemd/system and /usr/lib/systemd/system)
-cp -a "$ARCH_MNT/etc/systemd/system/caihong-"* "$ROOTFS/etc/systemd/system/"
-for dropin_dir in "$ARCH_MNT/etc/systemd/system/"*.d; do
-    if [ -d "$dropin_dir" ]; then
-        cp -a "$dropin_dir" "$ROOTFS/etc/systemd/system/"
-    fi
-done
-cp -a "$ARCH_MNT/usr/lib/systemd/system/caihong-ssc.service" "$ROOTFS/usr/lib/systemd/system/caihong-ssc.service"
-mkdir -p "$ROOTFS/usr/lib/systemd/system/iio-sensor-proxy.service.d"
-cp -a "$ARCH_MNT/usr/lib/systemd/system/iio-sensor-proxy.service.d/"* "$ROOTFS/usr/lib/systemd/system/iio-sensor-proxy.service.d/"
+echo "[4/10] Installing Caihong Platform Configs, ALSA UCM2, SSC, NPU, ADBD, and Hardened Tools..."
+REPO_ARCH="$ROOTFS_REPO/rootfs/archlinuxarm"
 
-# Copy binaries from working Arch image (/usr/local/sbin, /usr/local/libexec, /usr/local/lib)
-rsync -aHAX --numeric-ids "$ARCH_MNT/usr/local/" "$ROOTFS/usr/local/"
+# Copy upstream board files (ALSA UCM2, systemd units, udev rules, caihong-* scripts, sysctl, etc.)
+rsync -aHAX --no-owner --no-group "$REPO_ARCH/" "$ROOTFS/"
 
-# Overlay newer Caihong scripts & units from git repo (including TimeoutStartSec=120 caihong-hardware-mac.service)
-REPO_ARCH="$WORKSPACE/caihong-linux-rootfs/rootfs/archlinuxarm"
-for f in \
-    usr/local/sbin/caihong-flashlight \
-    usr/local/sbin/caihong-hardware-mac \
-    usr/local/sbin/caihong-keyboard \
-    usr/local/sbin/caihong-charge \
-    usr/local/sbin/caihong-clean-pogo-kde \
-    usr/local/sbin/caihong-fix-kwin-brightness \
-    etc/systemd/system/caihong-hardware-mac.service \
-    etc/systemd/system/caihong-keyboard.service \
-    etc/systemd/system/caihong-charge.service \
-    etc/systemd/system/caihong-clean-pogo-kde.service \
-    etc/systemd/system/caihong-fix-kwin-brightness.service; do
-    if [ -f "$WORKSPACE/scripts/rootfs_overlay/$f" ]; then
-        cp -f "$WORKSPACE/scripts/rootfs_overlay/$f" "$ROOTFS/$f"
-    else
-        cp -f "$REPO_ARCH/$f" "$ROOTFS/$f"
-    fi
-    sed -i 's/\r$//' "$ROOTFS/$f"
-done
-cp -f "$WORKSPACE/caihong-linux-rootfs/rootfs/armada/etc/systemd/system/caihong-bluetooth-late-autostart.timer" \
-    "$ROOTFS/etc/systemd/system/caihong-bluetooth-late-autostart.timer"
-sed -i 's/\r$//' "$ROOTFS/etc/systemd/system/caihong-bluetooth-late-autostart.timer"
-chmod 755 \
-    "$ROOTFS/usr/local/sbin/caihong-flashlight" \
-    "$ROOTFS/usr/local/sbin/caihong-hardware-mac" \
-    "$ROOTFS/usr/local/sbin/caihong-keyboard" \
-    "$ROOTFS/usr/local/sbin/caihong-charge" \
-    "$ROOTFS/usr/local/sbin/caihong-clean-pogo-kde" \
-    "$ROOTFS/usr/local/sbin/caihong-fix-kwin-brightness"
+# Copy Bluetooth late-autostart timer from upstream armada overlay if present
+if [ -f "$ROOTFS_REPO/rootfs/armada/etc/systemd/system/caihong-bluetooth-late-autostart.timer" ]; then
+    cp -f "$ROOTFS_REPO/rootfs/armada/etc/systemd/system/caihong-bluetooth-late-autostart.timer" \
+        "$ROOTFS/etc/systemd/system/caihong-bluetooth-late-autostart.timer"
+fi
+
+# Remove GNOME-only, Plasma-6-only, and Arch-only units/assets incompatible with Ubuntu 24.04 Plasma 5.27
+rm -rf \
+    "$ROOTFS/etc/sudoers.d/10-alarm" \
+    "$ROOTFS/usr/local/sbin/caihong-display-input" \
+    "$ROOTFS/etc/systemd/user/caihong-display-input.service" \
+    "$ROOTFS/etc/xdg/autostart/caihong-display-input.desktop" \
+    "$ROOTFS/usr/local/sbin/caihong-lockscreen-vkbd" \
+    "$ROOTFS/etc/systemd/user/caihong-lockscreen-vkbd.service" \
+    "$ROOTFS/etc/systemd/user/graphical-session.target.wants/caihong-lockscreen-vkbd.service" \
+    "$ROOTFS/usr/local/sbin/caihong-flashlight-panel" \
+    "$ROOTFS/etc/xdg/autostart/caihong-flashlight-panel.desktop" \
+    "$ROOTFS/usr/share/plasma/plasmoids/org.ahaan.flashlight" \
+    "$ROOTFS/etc/systemd/system/dbus-org.freedesktop.oom1.service" \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/systemd-oomd.service" \
+    "$ROOTFS/etc/systemd/system/sockets.target.wants/systemd-oomd.socket" \
+    "$ROOTFS/etc/systemd/system/systemd-oomd.service.d"
+
+# Keep experimental s2idle units disabled by default until Stage 1/2 cxsd/aosd hardware validation
+if [ "$ENABLE_S2IDLE_EXPERIMENTAL" != "1" ]; then
+    rm -rf \
+        "$ROOTFS/etc/systemd/sleep.conf.d/10-caihong-s2idle.conf" \
+        "$ROOTFS/etc/systemd/logind.conf.d/10-caihong-sleep.conf" \
+        "$ROOTFS/etc/systemd/system/caihong-greeter-autosleep.service" \
+        "$ROOTFS/etc/systemd/system/multi-user.target.wants/caihong-greeter-autosleep.service" \
+        "$ROOTFS/etc/systemd/system/caihong-resume.service" \
+        "$ROOTFS/etc/systemd/system/suspend.target.wants/caihong-resume.service" \
+        "$ROOTFS/etc/systemd/system/iio-sensor-proxy.service.d/20-caihong-sleep-pause.conf" \
+        "$ROOTFS/etc/systemd/user/caihong-volume-wake.service" \
+        "$ROOTFS/etc/systemd/user/graphical-session.target.wants/caihong-volume-wake.service" \
+        "$ROOTFS/usr/share/applications/caihong-sleep.desktop"
+fi
+
+# Install upstream Caihong SSC sensor stack (hexagonrpcd, iio-sensor-proxy, libssc.so.2, registry)
+FORCE=1 "$ROOTFS_REPO/scripts/ssc/install-rootfs.sh" \
+    "$ROOTFS_REPO/firmware-assets/caihong-ssc" "$ROOTFS"
+
+# Install upstream Caihong NPU / QNN HTP runtime & FastRPC DSP binaries
+"$ROOTFS_REPO/scripts/install-caihong-npu.sh" \
+    "$ROOTFS_REPO/firmware-assets/caihong-npu" "$ROOTFS" lib
+mkdir -p "$ROOTFS/usr/lib/aarch64-linux-gnu"
+cp -a "$ROOTFS/usr/lib/libcdsprpc.so"* "$ROOTFS/usr/lib/aarch64-linux-gnu/" 2>/dev/null || true
+
+# Install upstream SHA-256 verified Debian ARM64 ADB daemon runtime
+CAIHONG_ADBD_CACHE="$ADBD_CACHE" "$ROOTFS_REPO/scripts/install-caihong-adbd.sh" "$ROOTFS"
+
+# Build & install hardened qbootctl (PR #12), caihong-nvram-mac, caihong-npu-info, and qcom_cpufreq PPD
+WORKSPACE="$WORKSPACE" ROOTFS_REPO="$ROOTFS_REPO" BUILD_PPD="$BUILD_PPD" PPD_CACHE="$PPD_CACHE" \
+    bash "$WORKSPACE/scripts/install_caihong_ubuntu_tools.sh" "$ROOTFS"
+
+# Apply repository overlay (sysfs-first flashlight, guarded caihong-slot/mark-boot, upgraded caihong-im-auto)
+if [ -d "$WORKSPACE/scripts/rootfs_overlay" ]; then
+    rsync -a --no-owner --no-group --exclude='__pycache__' --exclude='*.pyc' "$WORKSPACE/scripts/rootfs_overlay/" "$ROOTFS/"
+fi
+
+# Normalize line endings and executable permissions across Caihong scripts and units
+find "$ROOTFS/usr/local/sbin" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/libexec" \
+    "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/dbus-1/system.d" \
+    -maxdepth 2 -type f -name '*caihong*' -exec sed -i 's/\r$//' {} + 2>/dev/null || true
+chmod 0755 \
+    "$ROOTFS/usr/local/sbin/caihong-"* \
+    "$ROOTFS/usr/local/bin/caihong-im-auto" \
+    "$ROOTFS/usr/local/sbin/qbootctl" 2>/dev/null || true
 
 sed -i 's/\r$//' "$WORKSPACE/scripts/patch_hardware_mac_btmgmt.py"
 python3 "$WORKSPACE/scripts/patch_hardware_mac_btmgmt.py" "$ROOTFS/usr/local/sbin/caihong-hardware-mac"
 
-# Remove GNOME-only display-input helper as package-archlinuxarm-rootfs.sh does on KDE Plasma
-rm -f "$ROOTFS/usr/local/sbin/caihong-display-input" \
-      "$ROOTFS/etc/systemd/user/caihong-display-input.service" \
-      "$ROOTFS/etc/xdg/autostart/caihong-display-input.desktop"
-
-# CRITICAL FIX 1: Copy /var/lib/caihong-ssc/root so hexagonrpcd & ADSP never crash!
-mkdir -p "$ROOTFS/var/lib/caihong-ssc"
-rsync -aHAX --numeric-ids "$ARCH_MNT/var/lib/caihong-ssc/" "$ROOTFS/var/lib/caihong-ssc/"
-
-# Copy Qualcomm Iris VA-API video driver & NPU FastRPC libraries into multiarch + /usr/lib
-mkdir -p "$ROOTFS/usr/lib/dri" "$ROOTFS/usr/lib/aarch64-linux-gnu/dri" "$ROOTFS/usr/lib/dsp"
-if [ -f "$ARCH_MNT/usr/lib/dri/qcom_drv_video.so" ]; then
-    cp -a "$ARCH_MNT/usr/lib/dri/qcom_drv_video.so" "$ROOTFS/usr/lib/dri/"
-    cp -a "$ARCH_MNT/usr/lib/dri/qcom_drv_video.so" "$ROOTFS/usr/lib/aarch64-linux-gnu/dri/"
-fi
-cp -a "$ARCH_MNT/usr/lib/libcdsprpc.so"* "$ROOTFS/usr/lib/aarch64-linux-gnu/" 2>/dev/null || true
-cp -a "$ARCH_MNT/usr/lib/libcdsprpc.so"* "$ROOTFS/usr/lib/" 2>/dev/null || true
-if [ -d "$ARCH_MNT/usr/lib/dsp" ]; then
-    rsync -aHAX --numeric-ids "$ARCH_MNT/usr/lib/dsp/" "$ROOTFS/usr/lib/dsp/"
-fi
-
-# Ensure dynamic linker finds /usr/local/lib/caihong-ssc and /usr/local/lib
+# Ensure dynamic linker finds Caihong SSC, ADBD, and NPU libraries
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
 /usr/local/lib
 /usr/local/lib/caihong-ssc
+/usr/lib/caihong-adbd
+/usr/lib/caihong-npu
+/usr/lib/caihong-npu/qnn
 /usr/lib
 EOF
 chroot "$ROOTFS" ldconfig
@@ -265,27 +309,22 @@ SUBSYSTEM=="block", KERNEL=="loop*", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_PRESENTA
 EOF
 
 echo "[5/10] Creating User 'ubuntu' and Adapting KDE Scripts (alarm -> ubuntu)..."
-# Create required system groups
 for grp in sudo wheel video render audio input bluetooth netdev plugdev adm lp; do
     chroot "$ROOTFS" groupadd -f "$grp"
 done
 
-# Create ubuntu user (UID 1000)
 if ! chroot "$ROOTFS" id -u ubuntu >/dev/null 2>&1; then
     chroot "$ROOTFS" useradd -m -u 1000 -s /bin/bash -G sudo,wheel,video,render,audio,input,bluetooth,netdev,plugdev,adm ubuntu
 fi
 echo "ubuntu:ubuntu" | chroot "$ROOTFS" chpasswd
 echo "root:root" | chroot "$ROOTFS" chpasswd
 
-# Sudoers configuration
-rm -f "$ROOTFS/etc/sudoers.d/10-alarm"
 cat << 'EOF' > "$ROOTFS/etc/sudoers.d/90-ubuntu"
 ubuntu ALL=(ALL:ALL) NOPASSWD: ALL
 %wheel ALL=(ALL:ALL) NOPASSWD: ALL
 EOF
 chmod 440 "$ROOTFS/etc/sudoers.d/90-ubuntu"
 
-# Polkit rule so 'Switch to Android' (caihong-slot) and NetworkManager/UDisks2 don't get stuck on modal touch prompts
 mkdir -p "$ROOTFS/etc/polkit-1/rules.d"
 cat << 'EOF' > "$ROOTFS/etc/polkit-1/rules.d/50-caihong-ubuntu.rules"
 polkit.addRule(function(action, subject) {
@@ -318,7 +357,7 @@ sed -i \
     -e 's#/usr/bin/dnsmasq#/usr/sbin/dnsmasq#g' \
     "$ROOTFS/etc/systemd/system/caihong-hotspot.service"
 
-# Remove PowerDevil keyboard brightness plugin in both Qt5 and Qt6 paths (per package-archlinuxarm-rootfs.sh)
+# Remove PowerDevil keyboard brightness plugin in both Qt5 and Qt6 paths
 rm -f "$ROOTFS/usr/lib/qt6/plugins/powerdevil/action/powerdevil_keyboardbrightnesscontrolaction.so" \
       "$ROOTFS/usr/lib/aarch64-linux-gnu/qt5/plugins/powerdevil/action/powerdevil_keyboardbrightnesscontrolaction.so" 2>/dev/null || true
 
@@ -411,7 +450,6 @@ EOF
 chmod 755 "$ROOTFS/etc/NetworkManager/dispatcher.d/10-caihong-wifi-regdom"
 
 echo "[6/10] Configuring KDE Plasma 5.27 Wayland, SDDM, Touch OSK, and 200% Display Scaling..."
-# Configure Locale and Timezone
 chroot "$ROOTFS" locale-gen en_US.UTF-8 zh_CN.UTF-8
 cat << 'EOF' > "$ROOTFS/etc/default/locale"
 LANG=zh_CN.UTF-8
@@ -425,7 +463,6 @@ cat << 'EOF' > "$ROOTFS/etc/hosts"
 ::1         localhost ip6-localhost ip6-loopback
 EOF
 
-# Configure SDDM: Autologin straight into KDE Plasma Wayland with HiDPI and QtVirtualKeyboard fallback
 mkdir -p "$ROOTFS/etc/sddm.conf.d"
 cat << 'EOF' > "$ROOTFS/etc/sddm.conf.d/caihong-kde.conf"
 [Autologin]
@@ -443,7 +480,6 @@ EnableHiDPI=true
 EnableHiDPI=true
 EOF
 
-# Pre-configure KDE Plasma user settings in /home/ubuntu/.config
 UBU_CONFIG="$ROOTFS/home/ubuntu/.config"
 mkdir -p "$UBU_CONFIG" "$ROOTFS/home/ubuntu/Desktop"
 
@@ -465,7 +501,9 @@ Placement=Centered
 EOF
 
 # 1b) Linear 8-bit display workarounds (avoid AR30/UBWC text corruption & WebKit DMABUF flicker) + native Wayland IME
-mkdir -p "$ROOTFS/etc/environment.d" "$UBU_CONFIG/environment.d" "$UBU_CONFIG/plasma-workspace/env" "$ROOTFS/etc/systemd/user/plasma-workspace-wayland.target.wants" "$ROOTFS/etc/systemd/user/graphical-session.target.wants"
+mkdir -p "$ROOTFS/etc/environment.d" "$UBU_CONFIG/environment.d" "$UBU_CONFIG/plasma-workspace/env" \
+    "$ROOTFS/etc/systemd/user/plasma-workspace-wayland.target.wants" \
+    "$ROOTFS/etc/systemd/user/graphical-session.target.wants"
 cat << 'EOF' > "$ROOTFS/etc/environment.d/90-caihong-display.conf"
 KWIN_DRM_PREFER_COLOR_DEPTH=24
 FD_MESA_DEBUG=noubwc
@@ -502,176 +540,7 @@ for flags_file in chrome-flags.conf code-flags.conf electron-flags.conf antigrav
 EOF
 done
 
-# 1c) caihong-im-auto: Switch KWin InputMethod dynamically between Maliit OSK and Fcitx5 on real QWERTY hotplug
-cat << 'EOF' > "$ROOTFS/usr/local/bin/caihong-im-auto"
-#!/usr/bin/env python3
-"""Switch KWin Wayland InputMethod dynamically between Maliit OSK and Fcitx5."""
-
-from pathlib import Path
-import subprocess
-import sys
-import time
-
-import gi
-gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
-
-MALIIT_DESKTOP = "/usr/share/applications/com.github.maliit.keyboard.desktop"
-FCITX5_DESKTOP = "/usr/share/applications/fcitx5-wayland-launcher.desktop"
-KWINRC = Path.home() / ".config/kwinrc"
-QWERTY_MASK = 0x03FF0000  # KEY_Q(16)..KEY_P(25)
-
-
-def has_real_hardware_keyboard() -> bool:
-    for event_dir in sorted(Path("/sys/class/input").glob("event*")):
-        dev_node = f"/dev/input/{event_dir.name}"
-        try:
-            res = subprocess.run(
-                ["udevadm", "info", "-q", "property", dev_node],
-                capture_output=True, text=True, timeout=2, check=False,
-            )
-        except OSError:
-            continue
-        if "ID_INPUT_KEYBOARD=1" not in res.stdout.splitlines():
-            continue
-        key_caps = event_dir / "device/capabilities/key"
-        try:
-            words = key_caps.read_text(encoding="utf-8").strip().split()
-            if words and (int(words[-1], 16) & QWERTY_MASK) == QWERTY_MASK:
-                return True
-        except (OSError, ValueError):
-            continue
-    return False
-
-
-def current_kwin_im() -> str:
-    if not KWINRC.exists():
-        return ""
-    in_wl = False
-    for line in KWINRC.read_text(encoding="utf-8", errors="replace").splitlines():
-        s = line.strip()
-        if s.startswith("["):
-            in_wl = (s == "[Wayland]")
-        elif in_wl and s.startswith("InputMethod"):
-            return s.split("=", 1)[1].strip()
-    return ""
-
-
-def set_kwin_im(desktop: str, bus: Gio.DBusConnection) -> None:
-    if KWINRC.exists():
-        lines = KWINRC.read_text(encoding="utf-8", errors="replace").splitlines()
-    else:
-        KWINRC.parent.mkdir(parents=True, exist_ok=True)
-        lines = []
-
-    out = []
-    in_wl = False
-    wrote = False
-    for line in lines:
-        s = line.strip()
-        if s == "[Wayland]":
-            in_wl = True
-            out.append(line)
-            continue
-        if in_wl and s.startswith("["):
-            if not wrote:
-                out.append(f"InputMethod[$e]={desktop}")
-                wrote = True
-            in_wl = False
-        if in_wl and (s.startswith("InputMethod") or s == "VirtualKeyboardEnabled=false"):
-            if s.startswith("InputMethod"):
-                if not wrote:
-                    out.append(f"InputMethod[$e]={desktop}")
-                    wrote = True
-                continue
-        out.append(line)
-
-    if in_wl and not wrote:
-        out.append(f"InputMethod[$e]={desktop}")
-        wrote = True
-    if not wrote:
-        out.extend(["", "[Wayland]", f"InputMethod[$e]={desktop}", "VirtualKeyboardEnabled=true"])
-
-    tmp = KWINRC.with_suffix(".tmp")
-    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
-    tmp.replace(KWINRC)
-
-    bus.emit_signal(
-        None, "/kwinrc", "org.kde.kconfig.notify", "ConfigChanged",
-        GLib.Variant("(a{saay})", ({"Wayland": [list(b"InputMethod"), list(b"VirtualKeyboardEnabled")]},)),
-    )
-    bus.flush_sync(None)
-
-
-def wait_for_kwin(bus: Gio.DBusConnection) -> None:
-    for _ in range(30):
-        try:
-            res = bus.call_sync(
-                "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                "org.freedesktop.DBus", "NameHasOwner",
-                GLib.Variant("(s)", ("org.kde.KWin",)),
-                GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 1000, None,
-            ).unpack()
-            if res[0]:
-                return
-        except GLib.Error:
-            pass
-        time.sleep(0.5)
-
-
-def sync_once(bus: Gio.DBusConnection, force: bool = False) -> None:
-    target = FCITX5_DESKTOP if has_real_hardware_keyboard() else MALIIT_DESKTOP
-    if force or current_kwin_im() != target:
-        set_kwin_im(target, bus)
-        if target == MALIIT_DESKTOP:
-            try:
-                has_owner = bus.call_sync(
-                    "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus", "NameHasOwner",
-                    GLib.Variant("(s)", ("org.fcitx.Fcitx5",)),
-                    GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 500, None,
-                ).unpack()[0]
-                if has_owner:
-                    bus.call_sync(
-                        "org.fcitx.Fcitx5", "/controller",
-                        "org.fcitx.Fcitx.Controller1", "Exit",
-                        None, None, Gio.DBusCallFlags.NONE, 500, None,
-                    )
-            except GLib.Error:
-                pass
-        print(f"Switched KWin InputMethod -> {target}", flush=True)
-
-
-def main() -> int:
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    wait_for_kwin(bus)
-    sync_once(bus, force=True)
-
-    if "--once" in sys.argv:
-        return 0
-
-    proc = subprocess.Popen(
-        ["udevadm", "monitor", "--udev", "--subsystem-match=input"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-    )
-    last_check = 0.0
-    for line in proc.stdout:
-        if "UDEV" not in line:
-            continue
-        now = time.monotonic()
-        if now - last_check < 0.25:
-            continue
-        time.sleep(0.15)
-        last_check = time.monotonic()
-        sync_once(bus)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-EOF
-chmod 0755 "$ROOTFS/usr/local/bin/caihong-im-auto"
-
+# 1c) caihong-im-auto user service (binary installed from scripts/rootfs_overlay/usr/local/bin/caihong-im-auto)
 cat << 'EOF' > "$ROOTFS/etc/systemd/user/caihong-im-auto.service"
 [Unit]
 Description=Auto switch KWin InputMethod between Maliit OSK and Fcitx5
@@ -745,25 +614,23 @@ powerDownAction=16
 triggerLidActionWhenExternalMonitorPresent=false
 EOF
 
-# 5b) kwalletrc & plasma-nm (system-wide /etc/xdg and user): Disable KDE Wallet prompts and store Wi-Fi credentials system-wide in Netplan/NM
+# 5b) kwalletrc & plasma-nm: Disable KDE Wallet prompts and store Wi-Fi credentials system-wide
 cat << 'EOF' > "$ROOTFS/etc/xdg/kwalletrc"
 [Wallet]
 Enabled=false
 First Use=false
 EOF
-
 cat << 'EOF' > "$ROOTFS/etc/xdg/plasma-nm"
 [General]
 SystemConnectionsByDefault=true
 EOF
 chmod 644 "$ROOTFS/etc/xdg/kwalletrc" "$ROOTFS/etc/xdg/plasma-nm"
-
 cp -f "$ROOTFS/etc/xdg/kwalletrc" "$UBU_CONFIG/kwalletrc"
 cp -f "$ROOTFS/etc/xdg/plasma-nm" "$UBU_CONFIG/plasma-nm"
 chmod 600 "$UBU_CONFIG/kwalletrc"
 chmod 644 "$UBU_CONFIG/plasma-nm"
 
-# 5c) KScreen control files: Allow auto-rotation even when Pogo keyboard detaches/attaches (tablet mode off)
+# 5c) KScreen control files: Allow auto-rotation even when Pogo keyboard detaches/attaches
 mkdir -p "$ROOTFS/home/ubuntu/.local/share/kscreen/control/configs" "$ROOTFS/home/ubuntu/.local/share/kscreen/control/outputs"
 cat << 'EOF' > "$ROOTFS/home/ubuntu/.local/share/kscreen/control/configs/b5350822fc24a835e633b5bf90f2b56d"
 {
@@ -781,12 +648,16 @@ cat << 'EOF' > "$ROOTFS/home/ubuntu/.local/share/kscreen/control/configs/b535082
 EOF
 cat << 'EOF' > "$ROOTFS/home/ubuntu/.local/share/kscreen/control/outputs/b5350822fc24a835e633b5bf90f2b56d"
 {
-    "autorotate": true,
-    "autorotate-tablet-only": false,
-    "id": "b5350822fc24a835e633b5bf90f2b56d",
-    "metadata": {
-        "name": "DSI-1"
-    }
+    "outputs": [
+        {
+            "autorotate": true,
+            "autorotate-tablet-only": false,
+            "id": "b5350822fc24a835e633b5bf90f2b56d",
+            "metadata": {
+                "name": "DSI-1"
+            }
+        }
+    ]
 }
 EOF
 
@@ -797,7 +668,6 @@ MARKER="$HOME/.config/caihong-kde-scale-done"
 if [ -f "$MARKER" ]; then
     exit 0
 fi
-# Wait briefly for KWin Wayland & KScreen D-Bus backend to register DSI-1
 for i in 1 2 3 4 5; do
     if kscreen-doctor -o 2>/dev/null | grep -q "DSI-1"; then
         kscreen-doctor output.DSI-1.scale.2 >/dev/null 2>&1 || true
@@ -823,7 +693,6 @@ EOF
 # Run caihong-fix-kwin-brightness once during build so kwinoutputconfig.json is pre-populated
 chroot "$ROOTFS" /usr/local/sbin/caihong-fix-kwin-brightness || true
 
-# Place "Switch to Android" shortcut on the KDE Desktop as well as Application Menu
 cp -a "$ROOTFS/usr/share/applications/caihong-switch-to-android.desktop" "$ROOTFS/home/ubuntu/Desktop/"
 chmod +x "$ROOTFS/home/ubuntu/Desktop/caihong-switch-to-android.desktop"
 chroot "$ROOTFS" chown -R ubuntu:ubuntu /home/ubuntu
@@ -834,7 +703,6 @@ cat << 'EOF' > "$ROOTFS/etc/fstab"
 PARTLABEL=linux   /               ext4    defaults,noatime,errors=remount-ro 0      1
 EOF
 
-# Pre-authorize PC's ADB public key (if present) so 'adb shell' works immediately over USB without prompt
 mkdir -p "$ROOTFS/data/misc/adb" "$ROOTFS/root/.android" "$ROOTFS/home/ubuntu/.android"
 if [ -n "$ADB_PUBKEY" ] && [ -f "$ADB_PUBKEY" ]; then
     cat "$ADB_PUBKEY" > "$ROOTFS/data/misc/adb/adb_keys"
@@ -845,10 +713,8 @@ if [ -n "$ADB_PUBKEY" ] && [ -f "$ADB_PUBKEY" ]; then
     chroot "$ROOTFS" chown -R ubuntu:ubuntu /home/ubuntu/.android
 fi
 
-# Fix permissions on systemd unit files so systemd does not complain about executable bits
 chmod 644 "$ROOTFS/etc/systemd/system/"*.service "$ROOTFS/etc/systemd/system/"*.timer 2>/dev/null || true
 
-# Enable all required Caihong and KDE services via chroot systemctl
 chroot "$ROOTFS" systemctl enable \
     sddm.service \
     NetworkManager.service \
@@ -869,40 +735,41 @@ chroot "$ROOTFS" systemctl enable \
     caihong-hardware-mac.service \
     caihong-keyboard.service \
     caihong-mark-boot-successful.service \
+    caihong-perf-tune.service \
+    caihong-zram.service \
     caihong-pen-autoconnect.timer \
     caihong-pen-charge.timer \
     caihong-pen-pair.timer \
     caihong-ssc.service \
-    caihong-wifi-regdom.service
+    caihong-wifi-regdom.service \
+    fstrim.timer
 
 chroot "$ROOTFS" systemctl set-default graphical.target
 
-# Mask services that cause boot delays or suspend issues on tablet
-chroot "$ROOTFS" systemctl mask \
-    systemd-networkd-wait-online.service \
-    NetworkManager-wait-online.service \
-    sleep.target suspend.target hibernate.target hybrid-sleep.target
+# Always mask network wait-online delays; keep sleep targets masked until s2idle is validated
+MASK_UNITS=(
+    systemd-networkd-wait-online.service
+    NetworkManager-wait-online.service
+)
+if [ "$ENABLE_S2IDLE_EXPERIMENTAL" != "1" ]; then
+    MASK_UNITS+=(sleep.target suspend.target hibernate.target hybrid-sleep.target)
+fi
+chroot "$ROOTFS" systemctl mask "${MASK_UNITS[@]}"
 
-# Run depmod for installed kernel release
 for kver in $(ls "$ROOTFS/usr/lib/modules"); do
     chroot "$ROOTFS" depmod -a "$kver"
 done
 
-# Remove policy-rc.d
 rm -f "$ROOTFS/usr/sbin/policy-rc.d"
-
-# Ensure /etc/resolv.conf is the symlink to systemd-resolved stub
 ln -sf ../run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
 
 echo "[7.5/10] Installing Caihong Camera ISP (libcamera), Iris VA-API, and Flashlight UX..."
-# Ensure camera BPS striping firmware blobs are present
 install -d -m 0755 "$ROOTFS/usr/lib/firmware/qcom/sm8650"
-for blob in "$WORKSPACE"/caihong-linux-rootfs/firmware/qcom/sm8650/bps-striping-*.bin; do
+for blob in "$ROOTFS_REPO"/firmware/qcom/sm8650/bps-striping-*.bin; do
     [ -e "$blob" ] || continue
     install -m 0644 "$blob" "$ROOTFS/usr/lib/firmware/qcom/sm8650/"
 done
 
-# Unpack prebuilt Osilvfe/libcamera (0.7.2+caihong with BPS striping firmware filter)
 if [ -f "$WORKSPACE/deploy/packages/caihong-libcamera-ubuntu24-arm64.tar.gz" ]; then
     tar --no-same-owner -xzpf "$WORKSPACE/deploy/packages/caihong-libcamera-ubuntu24-arm64.tar.gz" -C "$ROOTFS"
     rm -f \
@@ -915,13 +782,14 @@ if [ -f "$WORKSPACE/deploy/packages/caihong-libcamera-ubuntu24-arm64.tar.gz" ]; 
         "$ROOTFS/usr/share/libcamera/ipa/simple/sc820cs.yaml"
 fi
 
-# Unpack prebuilt Qualcomm Iris VA-API driver (qcom-va-driver)
 if [ -f "$WORKSPACE/deploy/packages/caihong-vaapi-ubuntu24-arm64.tar.gz" ]; then
     tar --no-same-owner -xzpf "$WORKSPACE/deploy/packages/caihong-vaapi-ubuntu24-arm64.tar.gz" -C "$ROOTFS"
+    mkdir -p "$ROOTFS/usr/lib/dri"
+    cp -a "$ROOTFS/usr/lib/aarch64-linux-gnu/dri/qcom_drv_video.so" "$ROOTFS/usr/lib/dri/" 2>/dev/null || true
+    cp -a "$ROOTFS/usr/lib/aarch64-linux-gnu/dri/msm_drv_video.so" "$ROOTFS/usr/lib/dri/" 2>/dev/null || true
 fi
 chroot "$ROOTFS" ldconfig
 
-# Flashlight CLI in PATH, toggle helper, and Qt6 GUI
 if [ -x "$ROOTFS/usr/local/sbin/caihong-flashlight" ]; then
     ln -sf /usr/local/sbin/caihong-flashlight "$ROOTFS/usr/local/bin/caihong-flashlight"
 fi
@@ -1005,13 +873,11 @@ EOF
 chmod 0644 "$ROOTFS/usr/share/caihong/libcamera-build-info" "$ROOTFS/usr/share/caihong/vaapi-build-info"
 
 echo "[8/10] Running Pre-Pack Cleanups..."
-# Unmount chroot virtual filesystems before packing
 umount -lf "$ROOTFS/dev/pts"
 umount -lf "$ROOTFS/dev"
 umount -lf "$ROOTFS/sys"
 umount -lf "$ROOTFS/proc"
 
-# Ensure /run and /tmp are completely empty so tmpfs mounts cleanly at boot, and reset machine-id
 rm -rf "$ROOTFS/run/"* "$ROOTFS/tmp/"* "$ROOTFS/var/crash/"* 2>/dev/null || true
 : > "$ROOTFS/etc/machine-id"
 
