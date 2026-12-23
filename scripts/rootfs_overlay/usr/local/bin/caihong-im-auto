@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Switch KWin Wayland InputMethod dynamically between Maliit OSK and Fcitx5.
+
+Incorporates the KWin waitForFinished() stall-breaker from buiduytan96
+(caihong-linux-rootfs commit bb58ef3): when KWin switches Wayland InputMethod,
+InputMethod::stopInputMethod() blocks the compositor main thread in
+QProcess::waitForFinished() for up to 30 s if the previous IM child stalls on
+Wayland teardown. Snapshot kwin_wayland-owned IM child PIDs (verified by comm
+and starttime), trigger a non-blocking KWin reconfigure, and SIGKILL only
+children that fail to exit cleanly within 200-300 ms.
+"""
+
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+try:
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+except ImportError:  # Allows importing pure helper functions in host unit tests
+    Gio = None
+    GLib = None
+
+SIGKILL_NUM = getattr(signal, "SIGKILL", 9)
+
+MALIIT_DESKTOP = "/usr/share/applications/com.github.maliit.keyboard.desktop"
+FCITX5_DESKTOP = "/usr/share/applications/fcitx5-wayland-launcher.desktop"
+KWINRC = Path.home() / ".config/kwinrc"
+QWERTY_MASK = 0x03FF0000  # KEY_Q(16)..KEY_P(25)
+
+IM_CHILD_SPECS = {
+    MALIIT_DESKTOP: (("maliit-keyboard",), 250),
+    FCITX5_DESKTOP: (("fcitx5",), 300),
+}
+
+
+def has_real_hardware_keyboard() -> bool:
+    for event_dir in sorted(Path("/sys/class/input").glob("event*")):
+        dev_node = f"/dev/input/{event_dir.name}"
+        try:
+            res = subprocess.run(
+                ["udevadm", "info", "-q", "property", dev_node],
+                capture_output=True, text=True, timeout=2, check=False,
+            )
+        except OSError:
+            continue
+        if "ID_INPUT_KEYBOARD=1" not in res.stdout.splitlines():
+            continue
+        key_caps = event_dir / "device/capabilities/key"
+        try:
+            words = key_caps.read_text(encoding="utf-8").strip().split()
+            if words and (int(words[-1], 16) & QWERTY_MASK) == QWERTY_MASK:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def parse_proc_stat(pid: int, proc_root: Path = Path("/proc")):
+    try:
+        raw = (proc_root / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    open_p = raw.find("(")
+    close_p = raw.rfind(")")
+    if open_p < 0 or close_p <= open_p or close_p + 2 >= len(raw):
+        return None
+    comm = raw[open_p + 1 : close_p]
+    rest = raw[close_p + 2 :].split()
+    if len(rest) < 20:
+        return None
+    try:
+        # rest[0]=state (field 3), rest[1]=ppid (field 4), rest[19]=starttime (field 22)
+        return comm, rest[0], int(rest[1]), int(rest[19])
+    except ValueError:
+        return None
+
+
+def find_kwin_im_children(target_comms, proc_root: Path = Path("/proc")):
+    target_set = set(target_comms)
+    matches = []
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return matches
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        info = parse_proc_stat(pid, proc_root)
+        if not info:
+            continue
+        comm, state, ppid, starttime = info
+        if comm not in target_set or state == "Z":
+            continue
+        parent = parse_proc_stat(ppid, proc_root)
+        if parent and parent[0].startswith("kwin_wayland"):
+            matches.append((pid, comm, starttime))
+    return matches
+
+
+def reap_stuck_im_children(
+    old_procs,
+    timeout_ms: int,
+    proc_root: Path = Path("/proc"),
+    kill_fn=os.kill,
+    sleep_fn=time.sleep,
+    monotonic_fn=time.monotonic,
+) -> list:
+    if not old_procs:
+        return []
+    killed = []
+    deadline = monotonic_fn() + (timeout_ms / 1000.0)
+    while True:
+        still_alive = []
+        for pid, comm, starttime in old_procs:
+            info = parse_proc_stat(pid, proc_root)
+            if info and info[0] == comm and info[3] == starttime and info[1] != "Z":
+                still_alive.append((pid, comm, starttime))
+        if not still_alive:
+            return killed
+        if monotonic_fn() >= deadline:
+            for pid, comm, _ in still_alive:
+                print(
+                    f"caihong-im-auto: breaking KWin waitForFinished stall on {comm} pid={pid}",
+                    flush=True,
+                )
+                try:
+                    kill_fn(pid, SIGKILL_NUM)
+                    killed.append(pid)
+                except OSError:
+                    pass
+            return killed
+        sleep_fn(0.02)
+
+
+def current_kwin_im(kwinrc: Path = KWINRC) -> str:
+    if not kwinrc.exists():
+        return ""
+    in_wl = False
+    for line in kwinrc.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            in_wl = (s == "[Wayland]")
+        elif in_wl and s.startswith("InputMethod"):
+            return s.split("=", 1)[1].strip()
+    return ""
+
+
+def write_kwin_im_config(desktop: str, kwinrc: Path = KWINRC) -> None:
+    if kwinrc.exists():
+        lines = kwinrc.read_text(encoding="utf-8", errors="replace").splitlines()
+    else:
+        kwinrc.parent.mkdir(parents=True, exist_ok=True)
+        lines = []
+
+    out = []
+    in_wl = False
+    wrote_im = False
+    wrote_vk = False
+    for line in lines:
+        s = line.strip()
+        if s == "[Wayland]":
+            in_wl = True
+            out.append(line)
+            continue
+        if in_wl and s.startswith("["):
+            if not wrote_im:
+                out.append(f"InputMethod[$e]={desktop}")
+                wrote_im = True
+            if not wrote_vk:
+                out.append("VirtualKeyboardEnabled=true")
+                wrote_vk = True
+            in_wl = False
+        if in_wl and s.startswith("InputMethod"):
+            if not wrote_im:
+                out.append(f"InputMethod[$e]={desktop}")
+                wrote_im = True
+            continue
+        if in_wl and s.startswith("VirtualKeyboardEnabled="):
+            if not wrote_vk:
+                out.append("VirtualKeyboardEnabled=true")
+                wrote_vk = True
+            continue
+        out.append(line)
+
+    if in_wl:
+        if not wrote_im:
+            out.append(f"InputMethod[$e]={desktop}")
+            wrote_im = True
+        if not wrote_vk:
+            out.append("VirtualKeyboardEnabled=true")
+            wrote_vk = True
+    if not wrote_im:
+        out.extend(["", "[Wayland]", f"InputMethod[$e]={desktop}", "VirtualKeyboardEnabled=true"])
+
+    tmp = kwinrc.with_suffix(".tmp")
+    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    tmp.replace(kwinrc)
+
+
+def set_kwin_im(desktop: str, bus, previous_desktop: str = "") -> None:
+    old_spec = IM_CHILD_SPECS.get(previous_desktop)
+    if not old_spec:
+        # On startup/force sync, watch whichever IM is NOT the new target
+        other = FCITX5_DESKTOP if desktop == MALIIT_DESKTOP else MALIIT_DESKTOP
+        old_spec = IM_CHILD_SPECS.get(other)
+    old_procs = find_kwin_im_children(old_spec[0]) if old_spec else []
+
+    write_kwin_im_config(desktop)
+
+    bus.emit_signal(
+        None, "/kwinrc", "org.kde.kconfig.notify", "ConfigChanged",
+        GLib.Variant(
+            "(a{saay})",
+            ({"Wayland": [list(b"InputMethod"), list(b"VirtualKeyboardEnabled")]},),
+        ),
+    )
+    # Non-blocking reconfigure so we can reap any stuck IM child while KWin waits
+    bus.call(
+        "org.kde.KWin",
+        "/KWin",
+        "org.kde.KWin",
+        "reconfigure",
+        None,
+        None,
+        Gio.DBusCallFlags.NO_AUTO_START,
+        1000,
+        None,
+        None,
+    )
+    bus.flush_sync(None)
+
+    if desktop == MALIIT_DESKTOP:
+        try:
+            has_owner = bus.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "NameHasOwner",
+                GLib.Variant("(s)", ("org.fcitx.Fcitx5",)),
+                GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 300, None,
+            ).unpack()[0]
+            if has_owner:
+                bus.call(
+                    "org.fcitx.Fcitx5", "/controller",
+                    "org.fcitx.Fcitx.Controller1", "Exit",
+                    None, None, Gio.DBusCallFlags.NO_AUTO_START, 300, None, None,
+                )
+                bus.flush_sync(None)
+        except GLib.Error:
+            pass
+
+    if old_spec and old_procs:
+        reap_stuck_im_children(old_procs, old_spec[1])
+
+
+def wait_for_kwin(bus) -> None:
+    for _ in range(30):
+        try:
+            res = bus.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "NameHasOwner",
+                GLib.Variant("(s)", ("org.kde.KWin",)),
+                GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 1000, None,
+            ).unpack()
+            if res[0]:
+                return
+        except GLib.Error:
+            pass
+        time.sleep(0.5)
+
+
+def sync_once(bus, force: bool = False) -> None:
+    target = FCITX5_DESKTOP if has_real_hardware_keyboard() else MALIIT_DESKTOP
+    cur = current_kwin_im()
+    if force or cur != target:
+        set_kwin_im(target, bus, previous_desktop=cur)
+        print(f"Switched KWin InputMethod -> {target}", flush=True)
+
+
+def main() -> int:
+    if Gio is None or GLib is None:
+        print("caihong-im-auto: python3-gi / Gio is required", file=sys.stderr)
+        return 1
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    wait_for_kwin(bus)
+    sync_once(bus, force=True)
+
+    if "--once" in sys.argv:
+        return 0
+
+    proc = subprocess.Popen(
+        ["udevadm", "monitor", "--udev", "--subsystem-match=input"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    )
+    last_check = 0.0
+    for line in proc.stdout:
+        if "UDEV" not in line:
+            continue
+        now = time.monotonic()
+        if now - last_check < 0.25:
+            continue
+        time.sleep(0.15)
+        last_check = time.monotonic()
+        sync_once(bus)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
